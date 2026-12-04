@@ -15,11 +15,18 @@ _BOLD_SECTION_HEADING_RE = re.compile(r"^\*[^*\s][^*]*\*\s*:?[\t ]*$")
 _COLOR_SECTION_HEADING_RE = re.compile(r"^\{color:[^}]+\}.+\{color\}\s*$", re.IGNORECASE)
 
 
-def extract_jira_section(content: str, heading_prefix: str) -> str | None:
+def _trim_section(lines: list[str], keep_indent: bool) -> str:
+    """Join section lines; `keep_indent` drops only surrounding blank lines so the first line keeps its indent."""
+    body = "\n".join(lines)
+    return body.strip("\r\n").rstrip() if keep_indent else body.strip()
+
+
+def extract_jira_section(content: str, heading_prefix: str, *, keep_indent: bool = False) -> str | None:
     """Extract text after a Jira heading up to its next section boundary.
 
     Jira h2./h3. headings end every section. Inline bold labels also stop at the next bold,
-    color-marked, panel, or h2./h3. section boundary.
+    color-marked, panel, or h2./h3. section boundary. The result is `.strip()`ed unless `keep_indent`
+    is set, in which case only blank lines around the section are removed so list indentation survives.
     """
     lines = content.splitlines()
     start = None
@@ -38,30 +45,82 @@ def extract_jira_section(content: str, heading_prefix: str) -> str | None:
                     or stripped == "{panel}"
                 )
             ):
-                return "\n".join(lines[start:i]).strip()
-    return "\n".join(lines[start:]).strip() if start is not None else None
+                return _trim_section(lines[start:i], keep_indent)
+    return _trim_section(lines[start:], keep_indent) if start is not None else None
+
+
+_MARKDOWN_MARKER_RES = {
+    "numbered": re.compile(r"^(\s*)\d+\.\s+(.*)$"),
+    "dash": re.compile(r"^(\s*)-\s+(.*)$"),
+}
+
+
+def _split_markdown_list(section: str) -> tuple[list[str], str] | None:
+    """Split a leading markdown `1.` / `-` list, returning its items and any trailing paragraph text.
+
+    Returns None unless the first non-blank line is a list marker, so paragraphs that merely contain
+    example sub-bullets stay in paragraph mode. Items start at a marker of the same kind and indent as
+    the first one; deeper nested bullets and continuation lines fold into the current item. After a
+    blank line, a non-marker line at or before the list's indent ends the list.
+    """
+    lines = [line.expandtabs(4) for line in section.splitlines()]
+    first = next((line for line in lines if line.strip()), None)
+    if first is None:
+        return None
+    for pattern in _MARKDOWN_MARKER_RES.values():
+        if match := pattern.match(first):
+            marker, top_indent = pattern, len(match.group(1))
+            break
+    else:
+        return None
+
+    items: list[list[str]] = []
+    remainder = ""
+    after_blank = False
+    for index, line in enumerate(lines):
+        match = marker.match(line)
+        if match and len(match.group(1)) == top_indent:
+            items.append([match.group(2)])
+        elif items:
+            if (
+                after_blank
+                and line.strip()
+                and len(line) - len(line.lstrip()) <= top_indent
+                and not any(pattern.match(line) for pattern in _MARKDOWN_MARKER_RES.values())
+            ):
+                remainder = "\n".join(lines[index:])
+                break
+            items[-1].append(line)
+        after_blank = not line.strip()
+    return [" ".join(" ".join(parts).split()) for parts in items if "".join(parts).strip()], remainder
 
 
 def _extract_bulleted_texts(section: str) -> list[str]:
     """Split a Jira wiki section body into merged, whitespace-normalized bullet-item strings.
 
-    Handles both `#` (numbered) and `*` (plain) bullet markers, and falls back to blank-line
-    paragraph splitting when no bullet marker is present.
+    Prefers Jira markers (`#` numbered, then `*` plain) so existing STRAT fixtures stay unchanged.
+    Overflow markdown attachments keep `1.` / `-` after heading normalization; those are recognized
+    only when the section body starts with the list (see `_split_markdown_list`). Falls back to
+    blank-line paragraph splitting otherwise. Pass the section with its indentation intact
+    (`extract_jira_section(..., keep_indent=True)`) so indented markdown lists split correctly.
     """
     stripped = section.strip()
 
+    bullet_marker = None
     if re.search(r"(?m)^#\s+", stripped):
         bullet_marker = r"(?m)^#\s+"
     elif re.search(r"(?m)^\*\s+", stripped):
         bullet_marker = r"(?m)^\*\s+"
-    else:
-        bullet_marker = None
 
     if bullet_marker:
         # Split on the bullet marker directly so entries survive with no blank line between them.
         return [" ".join(item.split()) for item in re.split(bullet_marker, stripped)[1:] if item.strip()]
 
     merged = []
+    if (markdown_list := _split_markdown_list(section)) is not None:
+        merged, remainder = markdown_list
+        stripped = remainder.strip()
+
     for para in re.split(r"\n\n+", stripped):
         if text := " ".join(para.split()):
             merged.append(text)
@@ -80,14 +139,14 @@ def parse_acceptance_criteria(content: str) -> dict:
     whose sentence exactly duplicates (case/whitespace-insensitive) one already present are
     skipped; semantic near-duplicates are not detected.
     """
-    section = extract_jira_section(content, "h3. Acceptance Criteria")
+    section = extract_jira_section(content, "h3. Acceptance Criteria", keep_indent=True)
     if section is None:
         heading = next((line for line in content.splitlines() if _STRATEGY_AC_HEADING_RE.match(line)), None)
         if heading is None:
             heading = next((line for line in content.splitlines() if _ADDITIONAL_AC_HEADING_RE.match(line)), None)
-        section = extract_jira_section(content, heading) if heading is not None else None
+        section = extract_jira_section(content, heading, keep_indent=True) if heading is not None else None
     if section is None:
-        section = extract_jira_section(content, "*Acceptance Criteria*")
+        section = extract_jira_section(content, "*Acceptance Criteria*", keep_indent=True)
     if section is None:
         return {"found": False, "count": 0, "acceptance_criteria": []}
 
@@ -100,7 +159,9 @@ def parse_acceptance_criteria(content: str) -> dict:
             break
 
     testability_section = (
-        extract_jira_section(content, testability_heading) if testability_heading is not None else None
+        extract_jira_section(content, testability_heading, keep_indent=True)
+        if testability_heading is not None
+        else None
     )
     if testability_section:
         seen = {" ".join(_parse_bullet_item(text)["text"].split()).casefold() for text in texts}
@@ -123,20 +184,16 @@ def parse_nfr(content: str) -> dict:
     if section is None:
         return {"found": False, "requirements": []}
 
-    nfr_re = re.compile(r"^\*\s+\*([^*]+)\*:\s*(.+)")
+    nfr_re = re.compile(r"^\*\s+\*(?:([^*]+):\*|([^*]+)\*:)\s*(.+)")
     requirements = []
     for raw_line in section.splitlines():
         line = raw_line.strip()
         if not line:
             continue
         match = nfr_re.match(line)
-        if match:
-            requirements.append(
-                {
-                    "category": match.group(1).strip(),
-                    "text": match.group(2).strip(),
-                }
-            )
+        category = (match.group(1) or match.group(2)).strip() if match else ""
+        if category:
+            requirements.append({"category": category, "text": match.group(3).strip()})
         elif requirements and not line.startswith("*"):
             # Merge wrapped continuation text, but not a new "*" bullet that failed nfr_re.
             requirements[-1]["text"] = f"{requirements[-1]['text']} {line}"

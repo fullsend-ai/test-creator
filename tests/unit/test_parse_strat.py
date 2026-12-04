@@ -14,7 +14,24 @@ from scripts.utils.strat_utils import (
     parse_out_of_scope,
     workflow_inputs,
 )
-from tests.consts.strategy_constants import STRATEGY_WITH_UNFETCHED_ATTACHMENT, STRATEGY_WITHOUT_AC
+from tests.consts.strategy_constants import (
+    STRATEGY_WITHOUT_AC,
+    STRATEGY_WITH_UNFETCHED_ATTACHMENT,
+    STRAT_AC_INDENTED_DASH,
+    STRAT_AC_INDENTED_DASH_WITH_NESTED,
+    STRAT_AC_INDENTED_NUMBERED,
+    STRAT_AC_JIRA_HASH_WITH_MARKDOWN_NUMBERS,
+    STRAT_AC_JIRA_HASH_WRAPPED_PARAGRAPHS,
+    STRAT_AC_MARKDOWN_DASH,
+    STRAT_AC_MARKDOWN_LIST_THEN_PARAGRAPH,
+    STRAT_AC_MARKDOWN_LIST_THEN_PARAGRAPHS,
+    STRAT_AC_MARKDOWN_LIST_WITH_CONTINUATIONS,
+    STRAT_AC_MARKDOWN_NUMBERED,
+    STRAT_AC_PARAGRAPH_WITH_DASH_EXAMPLES,
+    STRAT_NFR_BOLD_WITHOUT_COLON,
+    STRAT_NFR_COLON_INSIDE_BOLD,
+    STRAT_NFR_EMPTY_CATEGORY_TEXT,
+)
 from tests.helpers import strat_with_testability_heading
 from tests.constants import (
     STRAT_AC_H2_PREFIX_COLLISION,
@@ -212,6 +229,137 @@ class TestParseAcceptanceCriteria:
         assert "Given a user submits invalid input" in result["acceptance_criteria"][1]["text"]
         assert "Given a duplicate name is submitted" in result["acceptance_criteria"][2]["text"]
 
+    def test_markdown_numbered_acs_are_split(self):
+        result = parse_acceptance_criteria(STRAT_AC_MARKDOWN_NUMBERED)
+
+        assert result["found"] is True
+        assert result["count"] == 3
+        assert [ac["num"] for ac in result["acceptance_criteria"]] == [1, 2, 3]
+        texts = [ac["text"] for ac in result["acceptance_criteria"]]
+        assert "Attachment wins" in texts[0]
+        assert "Inline description" in texts[1]
+        assert "Fallback snapshot" in texts[2]
+        assert texts[0] != texts[1]
+        assert "Inline description" not in texts[0]
+        assert gate_inputs(STRAT_AC_MARKDOWN_NUMBERED)["ac_count"] == 3
+
+    def test_markdown_dash_acs_are_split(self):
+        result = parse_acceptance_criteria(STRAT_AC_MARKDOWN_DASH)
+
+        assert result["found"] is True
+        assert result["count"] == 3
+        assert "opens a session" in result["acceptance_criteria"][0]["text"]
+        assert "clicks the tile" in result["acceptance_criteria"][1]["text"]
+        assert "dialog is open" in result["acceptance_criteria"][2]["text"]
+
+    def test_jira_hash_still_wins_over_markdown_numbers(self):
+        result = parse_acceptance_criteria(STRAT_AC_JIRA_HASH_WITH_MARKDOWN_NUMBERS)
+
+        assert result["found"] is True
+        assert result["count"] == 2
+        assert "opens a session" in result["acceptance_criteria"][0]["text"]
+        assert "markdown item must not split" in result["acceptance_criteria"][0]["text"]
+        assert "clicks the tile" in result["acceptance_criteria"][1]["text"]
+
+    def test_dash_examples_inside_paragraph_keep_paragraph_mode(self):
+        result = parse_acceptance_criteria(STRAT_AC_PARAGRAPH_WITH_DASH_EXAMPLES)
+
+        assert result["count"] == 2
+        assert [ac["text"] for ac in result["acceptance_criteria"]] == [
+            "The export must support: - CSV - JSON",
+            "The import must reject malformed files.",
+        ]
+
+    @pytest.mark.parametrize("marker", ["-", "1."], ids=["dash", "numbered"])
+    @pytest.mark.parametrize(
+        ("indent", "paragraph_indent"),
+        [
+            pytest.param("", "", id="unindented"),
+            pytest.param("  ", "  ", id="same-indent"),
+            pytest.param("  ", "", id="dedented"),
+        ],
+    )
+    def test_markdown_list_trailing_paragraph_is_separate_ac(self, marker, indent, paragraph_indent):
+        content = STRAT_AC_MARKDOWN_LIST_THEN_PARAGRAPH.format(
+            marker=marker, indent=indent, paragraph_indent=paragraph_indent
+        )
+
+        result = parse_acceptance_criteria(content)
+
+        assert result["count"] == 2
+        assert result["acceptance_criteria"] == [
+            {"num": 1, "text": "Exports must preserve row order."},
+            {"num": 2, "text": "Imports must reject malformed files."},
+        ]
+        assert gate_inputs(content)["ac_count"] == 2
+        workflow = workflow_inputs(content)
+        assert workflow["ac_count"] == 2
+        assert workflow["ac_json"] == result
+
+    @pytest.mark.parametrize("marker", ["-", "1."], ids=["dash", "numbered"])
+    def test_markdown_list_trailing_paragraphs_keep_order(self, marker):
+        result = parse_acceptance_criteria(STRAT_AC_MARKDOWN_LIST_THEN_PARAGRAPHS.format(marker=marker))
+
+        assert result["count"] == 4
+        assert result["acceptance_criteria"] == [
+            {"num": 1, "text": "Exports must preserve row order."},
+            {"num": 2, "text": "Exports must preserve column names."},
+            {"num": 3, "text": "Imports must reject malformed files."},
+            {"num": 4, "text": "Imports must support: - CSV - JSON"},
+        ]
+
+    @pytest.mark.parametrize("marker", ["-", "1."], ids=["dash", "numbered"])
+    def test_markdown_list_continuations_stay_in_their_item(self, marker):
+        result = parse_acceptance_criteria(STRAT_AC_MARKDOWN_LIST_WITH_CONTINUATIONS.format(marker=marker))
+
+        assert result["count"] == 2
+        assert result["acceptance_criteria"] == [
+            {
+                "num": 1,
+                "text": "Exports must preserve row order. This includes filtered exports. "
+                "Export details stay with this criterion. - CSV exports - JSON exports",
+            },
+            {"num": 2, "text": "Imports must reject malformed files."},
+        ]
+
+    def test_indented_numbered_list_splits_every_item(self):
+        result = parse_acceptance_criteria(STRAT_AC_INDENTED_NUMBERED)
+
+        assert result["count"] == 3
+        assert [ac["text"] for ac in result["acceptance_criteria"]] == [
+            "Given A when B then C",
+            "Given D when E then F",
+            "Given G when H then I",
+        ]
+        assert gate_inputs(STRAT_AC_INDENTED_NUMBERED)["ac_count"] == 3
+        assert workflow_inputs(STRAT_AC_INDENTED_NUMBERED)["ac_count"] == 3
+
+    def test_indented_dash_list_splits_every_item(self):
+        result = parse_acceptance_criteria(STRAT_AC_INDENTED_DASH)
+
+        assert result["count"] == 3
+        assert [ac["text"] for ac in result["acceptance_criteria"]] == [
+            "Given A when B then C",
+            "Given D when E then F",
+            "Given G when H then I",
+        ]
+
+    def test_nested_markdown_bullets_are_not_promoted_to_acs(self):
+        result = parse_acceptance_criteria(STRAT_AC_INDENTED_DASH_WITH_NESTED)
+
+        assert [ac["text"] for ac in result["acceptance_criteria"]] == [
+            "Given A when B then C - nested detail for A",
+            "Given D when E then F",
+        ]
+
+    def test_jira_hash_wrapped_paragraphs_stay_one_ac(self):
+        result = parse_acceptance_criteria(STRAT_AC_JIRA_HASH_WRAPPED_PARAGRAPHS)
+
+        assert [ac["text"] for ac in result["acceptance_criteria"]] == [
+            "Given A when B then C - wrapped detail for the first item second paragraph of the first item",
+            "Given D when E then F",
+        ]
+
     def test_testability_edge_cases_folded_in_with_continued_numbering(self):
         result = parse_acceptance_criteria(STRAT_TESTABILITY_FOLDED_INTO_AC)
 
@@ -271,6 +419,34 @@ class TestParseNfr:
         assert "with all other BFF endpoints" in security["text"]
         # A stray "*" bullet that is not a "* *Cat*: text" NFR must not be merged into Security.
         assert "stray bullet" not in security["text"]
+
+    def test_colon_inside_bold_category_is_kept(self):
+        result = parse_nfr(STRAT_NFR_COLON_INSIDE_BOLD)
+
+        assert result["found"] is True
+        categories = [nfr["category"] for nfr in result["requirements"]]
+        assert categories == ["Performance", "Security"]
+        performance = result["requirements"][0]
+        assert performance["text"] == "The strategy fetch completes within the request timeout"
+
+    def test_bold_category_without_colon_is_not_an_nfr(self):
+        result = parse_nfr(STRAT_NFR_BOLD_WITHOUT_COLON)
+
+        assert [nfr["category"] for nfr in result["requirements"]] == ["Performance"]
+        assert "Note" not in gate_inputs(STRAT_NFR_BOLD_WITHOUT_COLON)["nfr_categories"]
+
+    def test_empty_category_bullet_is_not_a_requirement(self):
+        result = parse_nfr(STRAT_NFR_EMPTY_CATEGORY_TEXT)
+
+        assert [nfr["category"] for nfr in result["requirements"]] == ["Performance"]
+        assert all(nfr["text"] != ":" for nfr in result["requirements"])
+        assert "Security" not in gate_inputs(STRAT_NFR_EMPTY_CATEGORY_TEXT)["nfr_categories"]
+
+    def test_whitespace_only_category_is_not_a_requirement(self):
+        content = "h3. Non-Functional Requirements\n\n* * :* Response must complete within two seconds"
+
+        assert parse_nfr(content)["requirements"] == []
+        assert gate_inputs(content)["nfr_categories"] == []  # main ignored this malformed bullet
 
 
 class TestGateInputs:
