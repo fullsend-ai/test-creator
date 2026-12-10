@@ -33,9 +33,9 @@ openshell:
   profiles:
     - test-plan/jira-profile.yaml
 providers:
-  # Bare name: fullsend reserves "jira" for its built-in provider, which
-  # takes the token from FULLSEND_JIRA_TOKEN.
-  - jira
+  # Local definition, not the bare built-in "jira": the built-in binds an
+  # embedded curl-only profile, so fetch_issue.py cannot reach Jira.
+  - test-plan/jira-provider.yaml
   - vertex-ai
   - package-registries
 
