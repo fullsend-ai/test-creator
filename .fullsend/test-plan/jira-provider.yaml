@@ -1,0 +1,9 @@
+---
+# Non-reserved name: fullsend reserves "jira" for its built-in provider, whose
+# embedded profile admits only curl. "type: jira" binds the imported profile
+# with "id: jira" (test-plan/jira-profile.yaml, or the read-only profile in the
+# dry-run harness), which admits the python binaries fetch_issue.py needs.
+name: test-plan-jira
+type: jira
+credentials:
+  JIRA_TOKEN: "${FULLSEND_JIRA_TOKEN}"

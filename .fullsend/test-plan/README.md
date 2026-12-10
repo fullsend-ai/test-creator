@@ -5,7 +5,7 @@
 - Run from a `test-creator` checkout with the Fullsend CLI and OpenShell configured.
 - Install `jsonschema>=4.18` in the host Python environment.
 - Export `JIRA_URL` and `JIRA_USER`, plus `FULLSEND_JIRA_TOKEN` and `FULLSEND_JIRA_EMAIL` for the
-  Jira token and its account email. The harness uses Fullsend's built-in `jira` provider, which reads
+  Jira token and its account email. The harness's local `test-plan/jira-provider.yaml` provider reads
   the token only from `FULLSEND_JIRA_TOKEN`. Without `FULLSEND_JIRA_EMAIL`, a bot-account token falls
   back to Bearer auth and Jira reads fail with 401.
 - Export `ANTHROPIC_VERTEX_PROJECT_ID`, `GOOGLE_CLOUD_PROJECT`, `CLOUD_ML_REGION`, and `GOOGLE_APPLICATION_CREDENTIALS`.

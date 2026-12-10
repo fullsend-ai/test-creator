@@ -1280,16 +1280,41 @@ def test_jira_profiles_allow_read_only_attachment_media_host(profile_name: str) 
     assert media_endpoints[0]["access"] == "read-only"
 
 
-def test_test_plan_harness_uses_builtin_jira_provider_credentials() -> None:
+def test_test_plan_harness_uses_local_jira_provider_credentials() -> None:
     harness_dir = REPO_ROOT / ".fullsend" / "test-plan"
     harness = yaml.safe_load((harness_dir / "test-plan.yaml").read_text(encoding="utf-8"))
     dry_run = yaml.safe_load((harness_dir / "test-plan-dry-run.yaml").read_text(encoding="utf-8"))
+    provider = yaml.safe_load((harness_dir / "jira-provider.yaml").read_text(encoding="utf-8"))
 
-    assert "jira" in harness["providers"]
-    assert not [provider for provider in harness["providers"] if "jira-provider" in provider]
-    assert not (harness_dir / "jira-provider.yaml").exists()
+    # The bare built-in "jira" binds an embedded curl-only profile, so python Jira clients cannot connect.
+    assert "jira" not in harness["providers"]
+    assert "test-plan/jira-provider.yaml" in harness["providers"]
+    assert provider["name"] != "jira", "fullsend reserves the provider name 'jira' for its built-in definition"
+    assert provider["type"] == "jira", "type: jira binds the imported profile with id: jira"
+    assert provider["credentials"] == {"JIRA_TOKEN": "${FULLSEND_JIRA_TOKEN}"}
     assert harness["env"]["runner"]["JIRA_TOKEN"] == "${FULLSEND_JIRA_TOKEN}"
     assert harness["env"]["runner"]["JIRA_USER"] == "${FULLSEND_JIRA_EMAIL}"
     assert dry_run["base"] == "test-plan.yaml"
-    assert "providers" not in dry_run, "The dry-run harness must inherit the built-in jira provider"
+    assert "providers" not in dry_run, "The dry-run harness must inherit the local jira provider"
     assert "runner" not in dry_run["env"], "The dry-run harness must inherit the runner credential mapping"
+
+
+@pytest.mark.parametrize(
+    ("harness_name", "profile_path", "site_access"),
+    [
+        pytest.param("test-plan.yaml", "test-plan/jira-profile.yaml", "read-write", id="publish"),
+        pytest.param("test-plan-dry-run.yaml", "test-plan/jira-read-only-profile.yaml", "read-only", id="dry-run"),
+    ],
+)
+def test_test_plan_harnesses_resolve_jira_profile_access(
+    harness_name: str, profile_path: str, site_access: str
+) -> None:
+    fullsend_dir = REPO_ROOT / ".fullsend"
+    harness = yaml.safe_load((fullsend_dir / "test-plan" / harness_name).read_text(encoding="utf-8"))
+    profile = yaml.safe_load((fullsend_dir / profile_path).read_text(encoding="utf-8"))
+
+    assert harness["openshell"]["profiles"] == [profile_path]
+    assert profile["id"] == "jira", "The local provider's type: jira binds only a profile with id: jira"
+    assert "**/python*" in profile["binaries"], "fetch_issue.py runs under python, not curl"
+    site_endpoints = [endpoint for endpoint in profile["endpoints"] if endpoint["host"] == "redhat.atlassian.net"]
+    assert [endpoint["access"] for endpoint in site_endpoints] == [site_access]
