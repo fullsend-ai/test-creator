@@ -111,6 +111,10 @@ if not repo_dir or not has_mode(Path(repo_dir), stat.S_ISDIR):
 derived = derive(Path(repo_dir), os.environ.get("FULLSEND_TASK", ""))
 validate(instance=derived, schema=schema)
 
+# lstat-based: a symlinked output directory must not redirect the result read or write.
+if os.path.lexists(RESULT.parent) and not has_mode(RESULT.parent, stat.S_ISDIR):
+    fail(f"{RESULT.parent} exists but is not a real directory (symlink or other file); refusing to use it")
+
 if os.path.lexists(RESULT):
     reported = json.loads(RESULT.read_text())
     validate(instance=reported, schema=schema)
@@ -123,7 +127,8 @@ if os.path.lexists(RESULT):
         )
     print(f"agent-result.json matches the workspace-derived result: {json.dumps(derived, sort_keys=True)}")
 else:
-    RESULT.parent.mkdir(exist_ok=True)
+    if not os.path.lexists(RESULT.parent):
+        RESULT.parent.mkdir()
     RESULT.write_text(json.dumps(derived) + "\n")
     print(f"agent-result.json was missing; wrote the workspace-derived result: {json.dumps(derived, sort_keys=True)}")
 PY

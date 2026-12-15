@@ -206,6 +206,25 @@ class TestWorkspaceStateFailures:
         assert result.returncode != 0
         assert "TARGET_REPO_DIR does not name the downloaded workspace" in result.stderr
 
+    @pytest.mark.parametrize("seed_external_result", [False, True], ids=["empty-target", "existing-result"])
+    def test_fails_when_output_is_a_symlink(self, tmp_path: Path, seed_external_result: bool) -> None:
+        repo = tmp_path / "workspace"
+        _write_feature(repo)
+        iteration = tmp_path / "iteration-1"
+        iteration.mkdir()
+        external = tmp_path / "external"
+        external.mkdir()
+        if seed_external_result:
+            (external / "agent-result.json").write_text(json.dumps({"feature_dir": "plans/example_feature"}))
+        (iteration / "output").symlink_to(external, target_is_directory=True)
+
+        result = _run_validator(iteration, repo, CREATE_TASK)
+
+        assert result.returncode != 0
+        assert "not a real directory" in result.stderr
+        assert (iteration / "output").is_symlink()
+        assert [path.name for path in external.iterdir()] == (["agent-result.json"] if seed_external_result else [])
+
 
 class TestAgentResultCrossCheck:
     """An agent-written agent-result.json must agree with the derived result."""
