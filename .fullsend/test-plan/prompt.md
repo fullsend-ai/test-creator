@@ -32,6 +32,8 @@ directory produced or updated by the skill, relative to `FULLSEND_TARGET_REPO_DI
 (for example, `plans/my_feature`). For `/test-plan-create` only, if Step 1.5
 stopped because the strategy has no acceptance criteria and wrote the score-zero
 review, also set `no_acceptance_criteria` to `true`. Omit that field otherwise.
-The host uses the result to retrieve the plan, review, handoff files, and any
-test cases from the validated sandbox workspace. Do not write a result for an
-incomplete or failed skill invocation.
+The host derives the same result from the workspace and the task, fails
+validation when this file disagrees with it, and fills it in when the file is
+missing. It then retrieves the plan, review, handoff files, and any test cases
+from the validated sandbox workspace. Do not write a result for an incomplete
+or failed skill invocation.

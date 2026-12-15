@@ -75,5 +75,16 @@ Fullsend keeps each command's diagnostics under `$RUN_OUTPUT/<sandbox-name>/`, w
 and `output/agent-result.json` in `iteration-N/`. An iteration is an agent attempt in Fullsend's
 validation loop. This descriptor sets `max_iterations: 1`, so each command has `iteration-1`;
 case generation is a separate command with its own sandbox, not iteration 2 of plan creation.
+
+The agent's `agent-result.json` is a self-report, not the only source of truth.
+`validate-output-schema.sh` derives the result from the downloaded workspace. For
+`/test-plan-create` it looks for the single feature directory under `--output-dir` with
+`TestPlanReview.md` and `.source-strategy.md`, and sets `no_acceptance_criteria` when that
+directory has no `TestPlan.md` and the review frontmatter has `score: 0`. For
+`/test-plan-create-cases` it uses the directory from the task arguments. When the agent wrote no
+file, the validator writes the derived result in its place. When the agent's file disagrees with
+the derived result, validation fails. Validation also fails when the workspace has zero or several
+candidate feature directories.
+
 The post-hook reads the validated attempt and copies its feature artifacts to the shared
 `$RUN_OUTPUT/plans/<feature>/` directory. It does not copy outcomes into `--target-repo`.
