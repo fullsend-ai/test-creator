@@ -563,6 +563,83 @@ class TestCaseRunEvidence:
         assert "invalid test case plans/example_feature/test_cases/TC-E2E-001.md" in result.stderr
         assert message in result.stderr
 
+    @pytest.mark.parametrize(
+        "case_text",
+        [
+            pytest.param(FULLSEND_TEST_CASE.replace("TC-E2E-001\nsource", '"TC-E2E-001"\nsource', 1), id="quoted-id"),
+            pytest.param(FULLSEND_TEST_CASE.replace("priority: P0", 'priority: "P0"'), id="quoted-priority"),
+            pytest.param(FULLSEND_TEST_CASE.replace("priority: P0", "priority: P0  # note"), id="priority-comment"),
+            pytest.param(FULLSEND_TEST_CASE.replace("objectives: [1]", "objectives:\n  - 1\n  - 2"), id="block-list"),
+            pytest.param(FULLSEND_TEST_CASE.replace("objectives: [1]", "objectives:\n- 1"), id="flush-block-list"),
+            pytest.param(
+                FULLSEND_TEST_CASE.replace("objectives: [1]", "objectives: [ 1, 2 ]  # all"), id="flow-comment"
+            ),
+        ],
+    )
+    def test_yaml_equivalent_frontmatter_passes(self, tmp_path: Path, case_text: str) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        (feature / "test_cases" / "TC-E2E-001.md").write_text(case_text, encoding="utf-8")
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode == 0, result.stderr
+        assert _result(iteration) == {"feature_dir": "plans/example_feature"}
+
+    def test_empty_block_objectives_fail(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        case_text = FULLSEND_TEST_CASE.replace("objectives: [1]", "objectives:")
+        (feature / "test_cases" / "TC-E2E-001.md").write_text(case_text, encoding="utf-8")
+
+        result = _run_validator(tmp_path / "iteration-1", repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "objectives" in result.stderr
+
+    def _regenerate(self, feature: Path, *, rewrite_case: bool) -> None:
+        """Leave a feature that already had cases, record the baseline, then rerun with identical summaries."""
+        _complete_cases_run(feature, baseline=False)
+        (feature / BASELINE_NAME).write_text(
+            json.dumps(
+                {
+                    **_digests(feature),
+                    "test_cases": {
+                        name: hashlib.sha256((feature / "test_cases" / name).read_bytes()).hexdigest()
+                        for name in ("INDEX.md", "TC-E2E-001.md")
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        if rewrite_case:
+            case = feature / "test_cases" / "TC-E2E-001.md"
+            case.write_text(case.read_text(encoding="utf-8") + "\nRegenerated.\n", encoding="utf-8")
+
+    def test_regeneration_with_identical_summaries_passes_when_a_case_changed(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        self._regenerate(feature, rewrite_case=True)
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode == 0, result.stderr
+        assert _result(iteration) == {"feature_dir": "plans/example_feature"}
+
+    def test_regeneration_that_changes_nothing_fails(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        self._regenerate(feature, rewrite_case=False)
+
+        result = _run_validator(tmp_path / "iteration-1", repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "case generation did not update plans/example_feature/TestPlan.md" in result.stderr
+
 
 class TestPreHook:
     """pre-test-plan.sh inspects the task before the agent starts."""
@@ -614,6 +691,21 @@ class TestPreHook:
 
         assert pre.returncode == 0, pre.stderr
         assert json.loads((feature / BASELINE_NAME).read_text(encoding="utf-8")) == _digests(feature)
+
+    def test_regeneration_baseline_records_the_existing_cases(self, tmp_path: Path) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+        feature = _write_feature(repo)
+        _complete_cases_run(feature, baseline=False)
+
+        pre = _run_pre_hook(repo, CASES_TASK)
+
+        assert pre.returncode == 0, pre.stderr
+        recorded = json.loads((feature / BASELINE_NAME).read_text(encoding="utf-8"))
+        expected = {
+            name: hashlib.sha256((feature / "test_cases" / name).read_bytes()).hexdigest()
+            for name in ("INDEX.md", "TC-E2E-001.md")
+        }
+        assert recorded["test_cases"] == expected
 
     def test_cases_requires_an_existing_feature_directory(self, tmp_path: Path) -> None:
         repo = _fake_checkout(tmp_path / "checkout")

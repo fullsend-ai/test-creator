@@ -97,8 +97,10 @@ Two checks tie the result to the current run:
   and `README.md` in `.test-plan-cases-baseline.json` before the run. The validator derives
   success only when both files changed and link `test_cases/INDEX.md`, `INDEX.md` is non-empty,
   and at least one `TC-*.md` exists, is listed in the index, and has a matching `test_case_id`, a
-  `P0`/`P1`/`P2` priority and a non-empty `objectives` list. An index-only run fails. A rerun that
-  leaves the plan and README byte-identical also fails.
+  `P0`/`P1`/`P2` priority and a non-empty `objectives` list (quoted scalars, trailing comments and
+  block-style lists are accepted). An index-only run fails. A rerun that leaves the plan and
+  README byte-identical also fails, unless it started with cases on disk (a regeneration) and
+  rewrote `INDEX.md` or a `TC-*.md`, which the baseline also records.
 
 The post-hook reads the validated attempt and copies its feature artifacts to the shared
 `$RUN_OUTPUT/plans/<feature>/` directory. It does not copy outcomes into `--target-repo`.

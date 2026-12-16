@@ -79,17 +79,62 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if has_mode(path, stat.S_ISREG) else None
 
 
-def frontmatter_value(text, key):
+def frontmatter_lines(text):
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
-        return ""
+        return []
+    body = []
     for line in lines[1:]:
         if line.strip() == "---":
             break
+        body.append(line)
+    return body
+
+
+def plain_scalar(raw):
+    """Reduce a YAML scalar's source text to its value: drop a trailing comment and surrounding quotes."""
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        end = raw.find(raw[0], 1)
+        return raw[1:end] if end > 0 else raw
+    return re.sub(r"\s+#.*$", "", raw).strip()
+
+
+def frontmatter_value(text, key):
+    for line in frontmatter_lines(text):
         match = re.fullmatch(rf"{key}:\s*(.*?)\s*", line)
         if match:
-            return match.group(1)
+            return plain_scalar(match.group(1))
     return ""
+
+
+def has_objective_numbers(text):
+    """True when `objectives` is a flow (`[1, 2]`) or block (`- 1`) list that starts with a number."""
+    lines = frontmatter_lines(text)
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"objectives:\s*(.*?)\s*", line)
+        if not match:
+            continue
+        value = match.group(1)
+        if value and not value.startswith("#"):
+            return re.match(r"\[\s*['\"]?\d+", value) is not None
+        for item in lines[index + 1 :]:
+            if item.strip() and not item.lstrip().startswith("#"):
+                return re.match(r"\s*-\s+['\"]?\d+", item) is not None
+        return False
+    return False
+
+
+def case_names(feature_path):
+    cases = feature_path / "test_cases"
+    if not has_mode(cases, stat.S_ISDIR):
+        return []
+    return sorted(
+        child.name
+        for child in cases.iterdir()
+        if (child.name == "INDEX.md" or re.fullmatch(r"TC-[A-Za-z0-9]+-\d+\.md", child.name))
+        and has_mode(child, stat.S_ISREG)
+    )
 
 
 def require_completed_cases_run(feature_path, feature):
@@ -100,11 +145,20 @@ def require_completed_cases_run(feature_path, feature):
             raise ValueError("baseline must be an object")
     except ValueError:
         fail(f"{feature}/{BASELINE} is missing or unreadable, so the case run cannot be shown to have updated the plan")
+    summaries = {}
     for name in ("TestPlan.md", "README.md"):
-        current = digest(feature_path / name)
-        if current is None:
+        summaries[name] = digest(feature_path / name)
+        if summaries[name] is None:
             fail(f"case generation did not leave {feature}/{name}")
-        if current == baseline.get(name):
+    before_cases = baseline.get("test_cases")
+    before_cases = before_cases if isinstance(before_cases, dict) else {}
+    # A first run must update both summary documents. A regeneration, which started with cases on
+    # disk, may leave identical summaries, so a rewritten or new case file or index also counts.
+    cases_rewritten = bool(before_cases) and any(
+        digest(feature_path / "test_cases" / name) != before_cases.get(name) for name in case_names(feature_path)
+    )
+    for name, current in summaries.items():
+        if current == baseline.get(name) and not cases_rewritten:
             fail(f"case generation did not update {feature}/{name}")
         if INDEX_LINK not in read_regular(feature_path / name):
             fail(f"{feature}/{name} does not link {INDEX_LINK}")
@@ -128,7 +182,7 @@ def require_completed_cases_run(feature_path, feature):
             problems.append("test_case_id must match the file name")
         if frontmatter_value(text, "priority") not in ("P0", "P1", "P2"):
             problems.append("priority must be P0, P1 or P2")
-        if not re.match(r"\[\s*\d+", frontmatter_value(text, "objectives")):
+        if not has_objective_numbers(text):
             problems.append("objectives must list at least one objective number")
         if child.name not in index:
             problems.append(f"{INDEX_LINK} does not list it")

@@ -21,6 +21,7 @@ python3 - "${FULLSEND_TASK:-}" <<'PY'
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -77,6 +78,17 @@ elif command == "/test-plan-create-cases" and len(args) == 1:
     for name in ("TestPlan.md", "README.md"):
         path = feature / name
         digests[name] = hashlib.sha256(path.read_bytes()).hexdigest() if has_mode(path, stat.S_ISREG) else None
+    # A regeneration starts with cases already on disk; record them so the validator can tell
+    # which ones this run rewrote.
+    cases = feature / "test_cases"
+    existing = {}
+    for child in sorted(cases.iterdir()) if has_mode(cases, stat.S_ISDIR) else []:
+        if (child.name == "INDEX.md" or re.fullmatch(r"TC-[A-Za-z0-9]+-\d+\.md", child.name)) and has_mode(
+            child, stat.S_ISREG
+        ):
+            existing[child.name] = hashlib.sha256(child.read_bytes()).hexdigest()
+    if existing:
+        digests["test_cases"] = existing
     fd, temp = tempfile.mkstemp(prefix=".test-plan-", dir=feature)
     with os.fdopen(fd, "w") as stream:
         stream.write(json.dumps(digests) + "\n")
