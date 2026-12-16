@@ -75,5 +75,32 @@ Fullsend keeps each command's diagnostics under `$RUN_OUTPUT/<sandbox-name>/`, w
 and `output/agent-result.json` in `iteration-N/`. An iteration is an agent attempt in Fullsend's
 validation loop. This descriptor sets `max_iterations: 1`, so each command has `iteration-1`;
 case generation is a separate command with its own sandbox, not iteration 2 of plan creation.
+
+The agent's `agent-result.json` is a self-report, not the only source of truth.
+`validate-output-schema.sh` derives the result from the downloaded workspace. For
+`/test-plan-create` it looks for the single feature directory under `--output-dir` with
+`TestPlanReview.md` and `.source-strategy.md`, and sets `no_acceptance_criteria` when that
+directory has no `TestPlan.md` and the review frontmatter has `score: 0`. For
+`/test-plan-create-cases` it uses the directory from the task arguments. Harmless `./` components
+in task arguments are dropped (`./plans/./x` becomes `plans/x`); `..` and symlinked components
+are still rejected, and the agent's `feature_dir` must be the canonical path without `./`. When
+the agent wrote no file, the validator writes the derived result in its place. When the agent's
+file disagrees with the derived result, validation fails. Validation also fails when the
+workspace has zero or several candidate feature directories.
+
+Two checks tie the result to the current run:
+
+- Before the agent starts, `pre-test-plan.sh` refuses a `/test-plan-create` run whose
+  `--output-dir` already holds a feature directory (for example a reused checkout with an old
+  plan), because the validator could not tell old output from new. Use a fresh `--output-dir`.
+- For `/test-plan-create-cases`, the same script records digests of the feature's `TestPlan.md`
+  and `README.md` in `.test-plan-cases-baseline.json` before the run. The validator derives
+  success only when both files changed and link `test_cases/INDEX.md`, `INDEX.md` is non-empty,
+  and at least one `TC-*.md` exists, is listed in the index, and has a matching `test_case_id`, a
+  `P0`/`P1`/`P2` priority and a non-empty `objectives` list (quoted scalars, trailing comments and
+  block-style lists are accepted). An index-only run fails. A rerun that leaves the plan and
+  README byte-identical also fails, unless it started with cases on disk (a regeneration) and
+  rewrote `INDEX.md` or a `TC-*.md`, which the baseline also records.
+
 The post-hook reads the validated attempt and copies its feature artifacts to the shared
 `$RUN_OUTPUT/plans/<feature>/` directory. It does not copy outcomes into `--target-repo`.
