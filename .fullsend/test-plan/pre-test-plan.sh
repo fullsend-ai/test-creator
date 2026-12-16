@@ -14,6 +14,75 @@ if [[ ! -f pyproject.toml || ! -f scripts/bootstrap.sh ]]; then
     exit 1
 fi
 
+# Inspect the task before the agent starts, so the validator can attribute workspace output to this run.
+# /test-plan-create: refuse a --output-dir that already holds a feature directory.
+# /test-plan-create-cases: record the plan and README digests that the run must change.
+python3 - "${FULLSEND_TASK:-}" <<'PY'
+import hashlib
+import json
+import os
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+FEATURE_MARKERS = ("TestPlanReview.md", ".source-strategy.md")
+BASELINE = ".test-plan-cases-baseline.json"
+
+
+def fail(message):
+    sys.exit(f"Refusing to start: {message}")
+
+
+def has_mode(path, check):
+    try:
+        return check(path.lstat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def relative_dir(value):
+    parts = [part for part in value.rstrip("/").split("/") if part != "."]
+    if not parts or "\\" in value or any(part in ("", "..") for part in parts):
+        fail(f"path must be relative and inside the target workspace, got {value!r}")
+    return parts
+
+
+def workspace_dir(parts):
+    path = Path.cwd()
+    for part in parts:
+        path /= part
+        if not has_mode(path, stat.S_ISDIR):
+            return None
+    return path
+
+
+words = sys.argv[1].split()
+command, args = (words[0], words[1:]) if words else ("", [])
+if command == "/test-plan-create" and "--output-dir" in args[:-1]:
+    parts = relative_dir(args[args.index("--output-dir") + 1])
+    parent = workspace_dir(parts)
+    old = []
+    for child in sorted(parent.iterdir()) if parent else []:
+        if has_mode(child, stat.S_ISDIR) and all(has_mode(child / name, stat.S_ISREG) for name in FEATURE_MARKERS):
+            old.append(f"{'/'.join(parts)}/{child.name}")
+    if old:
+        fail(f"--output-dir already holds feature directories from an earlier run: {', '.join(old)}")
+elif command == "/test-plan-create-cases" and len(args) == 1:
+    parts = relative_dir(args[0])
+    feature = workspace_dir(parts)
+    if feature is None:
+        fail(f"the workspace has no feature directory {'/'.join(parts)}/")
+    digests = {}
+    for name in ("TestPlan.md", "README.md"):
+        path = feature / name
+        digests[name] = hashlib.sha256(path.read_bytes()).hexdigest() if has_mode(path, stat.S_ISREG) else None
+    fd, temp = tempfile.mkstemp(prefix=".test-plan-", dir=feature)
+    with os.fdopen(fd, "w") as stream:
+        stream.write(json.dumps(digests) + "\n")
+    os.replace(temp, feature / BASELINE)
+PY
+
 if [[ -L .claude || ( -e .claude && ! -d .claude ) ]]; then
     echo "Refusing to use a non-directory .claude entry" >&2
     exit 1

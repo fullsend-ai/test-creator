@@ -7,6 +7,7 @@ set -euo pipefail
 # trusting the agent to write it. A missing output/agent-result.json is filled
 # in with the derived value; an agent-written one must agree with it.
 python3 - "$FULLSEND_OUTPUT_SCHEMA" <<'PY'
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,9 @@ from jsonschema import validate
 
 RESULT = Path("output/agent-result.json")
 FEATURE_MARKERS = ("TestPlanReview.md", ".source-strategy.md")
+# Written by pre-test-plan.sh before a case-generation run; holds the plan and README digests.
+BASELINE = ".test-plan-cases-baseline.json"
+INDEX_LINK = "test_cases/INDEX.md"
 MARKER_TEXT = " and ".join(FEATURE_MARKERS)
 
 
@@ -33,10 +37,11 @@ def has_mode(path, check):
 
 
 def relative_dir(value, label):
-    value = value.rstrip("/")
-    if not value or "\\" in value or any(part in ("", ".", "..") for part in value.split("/")):
+    # Harmless "./" components are dropped; ".." and other empty components stay rejected.
+    parts = [part for part in value.rstrip("/").split("/") if part != "."]
+    if not parts or "\\" in value or any(part in ("", "..") for part in parts):
         fail(f"{label} must be a relative path inside the target workspace, got {value!r}")
-    return value
+    return "/".join(parts)
 
 
 def workspace_dir(repo, relative):
@@ -64,6 +69,73 @@ def review_score_is_zero(review):
     return False
 
 
+def read_regular(path):
+    if not has_mode(path, stat.S_ISREG):
+        return None
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if has_mode(path, stat.S_ISREG) else None
+
+
+def frontmatter_value(text, key):
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ""
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        match = re.fullmatch(rf"{key}:\s*(.*?)\s*", line)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def require_completed_cases_run(feature_path, feature):
+    """Fail unless this run updated the plan and README and left valid, indexed test cases."""
+    try:
+        baseline = json.loads(read_regular(feature_path / BASELINE) or "")
+        if not isinstance(baseline, dict):
+            raise ValueError("baseline must be an object")
+    except ValueError:
+        fail(f"{feature}/{BASELINE} is missing or unreadable, so the case run cannot be shown to have updated the plan")
+    for name in ("TestPlan.md", "README.md"):
+        current = digest(feature_path / name)
+        if current is None:
+            fail(f"case generation did not leave {feature}/{name}")
+        if current == baseline.get(name):
+            fail(f"case generation did not update {feature}/{name}")
+        if INDEX_LINK not in read_regular(feature_path / name):
+            fail(f"{feature}/{name} does not link {INDEX_LINK}")
+    cases = feature_path / "test_cases"
+    if not has_mode(cases, stat.S_ISDIR):
+        fail(f"case generation did not create a real directory {feature}/test_cases/")
+    index = read_regular(cases / "INDEX.md")
+    if not index or not index.strip():
+        fail(f"case generation did not write a non-empty {feature}/{INDEX_LINK}")
+    case_files = sorted(
+        child
+        for child in cases.iterdir()
+        if re.fullmatch(r"TC-[A-Za-z0-9]+-\d+\.md", child.name) and has_mode(child, stat.S_ISREG)
+    )
+    if not case_files:
+        fail(f"case generation wrote {INDEX_LINK} but no TC-*.md test case under {feature}/test_cases/")
+    for child in case_files:
+        text = read_regular(child)
+        problems = []
+        if frontmatter_value(text, "test_case_id") != child.stem:
+            problems.append("test_case_id must match the file name")
+        if frontmatter_value(text, "priority") not in ("P0", "P1", "P2"):
+            problems.append("priority must be P0, P1 or P2")
+        if not re.match(r"\[\s*\d+", frontmatter_value(text, "objectives")):
+            problems.append("objectives must list at least one objective number")
+        if child.name not in index:
+            problems.append(f"{INDEX_LINK} does not list it")
+        if problems:
+            fail(f"invalid test case {feature}/test_cases/{child.name}: {'; '.join(problems)}")
+
+
 def derive(repo, task):
     words = task.split()
     if not words:
@@ -76,6 +148,7 @@ def derive(repo, task):
         path = workspace_dir(repo, feature)
         if path is None or not is_feature_dir(path):
             fail(f"workspace has no feature directory {feature}/ containing {MARKER_TEXT}")
+        require_completed_cases_run(path, feature)
         return {"feature_dir": feature}
     if command == "/test-plan-create":
         if "--output-dir" not in args[:-1]:

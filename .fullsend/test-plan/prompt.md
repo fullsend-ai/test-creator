@@ -29,8 +29,8 @@ trusted host decides eligibility and may start a separate case-generation run.
 After the skill finishes, write valid JSON to
 `$FULLSEND_OUTPUT_DIR/agent-result.json` with `feature_dir` set to the feature
 directory produced or updated by the skill, relative to `FULLSEND_TARGET_REPO_DIR`
-(for example, `plans/my_feature`). For `/test-plan-create` only, if Step 1.5
-stopped because the strategy has no acceptance criteria and wrote the score-zero
+(for example, `plans/my_feature`; no `./` components or trailing slash). For
+`/test-plan-create` only, if Step 1.5 stopped because the strategy has no acceptance criteria and wrote the score-zero
 review, also set `no_acceptance_criteria` to `true`. Omit that field otherwise.
 The host derives the same result from the workspace and the task, fails
 validation when this file disagrees with it, and fills it in when the file is

@@ -1,5 +1,6 @@
 """Contracts for the Fullsend test-plan validation script (.fullsend/test-plan/validate-output-schema.sh)."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -8,11 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from tests.consts.fullsend_constants import FULLSEND_NO_AC_REVIEW, FULLSEND_READY_REVIEW, FULLSEND_SOURCE_STRATEGY
+from tests.consts.fullsend_constants import (
+    FULLSEND_CASES_INDEX,
+    FULLSEND_CASES_LINK,
+    FULLSEND_NO_AC_REVIEW,
+    FULLSEND_READY_REVIEW,
+    FULLSEND_SOURCE_STRATEGY,
+    FULLSEND_TEST_CASE,
+)
 
 HARNESS_DIR = Path(__file__).resolve().parents[2] / ".fullsend" / "test-plan"
 VALIDATOR = HARNESS_DIR / "validate-output-schema.sh"
 POST_HOOK = HARNESS_DIR / "post-test-plan.py"
+PRE_HOOK = HARNESS_DIR / "pre-test-plan.sh"
+BASELINE_NAME = ".test-plan-cases-baseline.json"
 CREATE_TASK = "/test-plan-create RHAISTRAT-123 --output-dir plans"
 CASES_TASK = "/test-plan-create-cases plans/example_feature"
 
@@ -27,6 +37,73 @@ def _write_feature(repo: Path, name: str = "example_feature", review: str = FULL
         (feature / "TestPlan.md").write_text("# Test plan\n", encoding="utf-8")
         (feature / "README.md").write_text("# Feature\n", encoding="utf-8")
     return feature
+
+
+def _digests(feature: Path) -> dict:
+    return {
+        name: hashlib.sha256((feature / name).read_bytes()).hexdigest() if (feature / name).exists() else None
+        for name in ("TestPlan.md", "README.md")
+    }
+
+
+def _complete_cases_run(feature: Path, *, baseline: bool = True) -> None:
+    """Record the pre-run baseline, then leave what a finished /test-plan-create-cases run leaves."""
+    if baseline:
+        (feature / BASELINE_NAME).write_text(json.dumps(_digests(feature)), encoding="utf-8")
+    for name in ("TestPlan.md", "README.md"):
+        with (feature / name).open("a", encoding="utf-8") as stream:
+            stream.write(FULLSEND_CASES_LINK)
+    cases = feature / "test_cases"
+    cases.mkdir()
+    (cases / "INDEX.md").write_text(FULLSEND_CASES_INDEX, encoding="utf-8")
+    (cases / "TC-E2E-001.md").write_text(FULLSEND_TEST_CASE, encoding="utf-8")
+
+
+def _fake_checkout(root: Path) -> Path:
+    """A minimal producer checkout that pre-test-plan.sh accepts."""
+    root.mkdir(parents=True)
+    (root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (root / "scripts").mkdir()
+    (root / "scripts" / "bootstrap.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    for skill in (
+        "test-plan-create",
+        "test-plan-create-cases",
+        "test-plan-analyze-endpoints",
+        "test-plan-analyze-infra",
+        "test-plan-analyze-risks",
+        "test-plan-review",
+    ):
+        (root / "skills" / skill).mkdir(parents=True)
+        (root / "skills" / skill / "SKILL.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+    return root
+
+
+def _run_pre_hook(repo: Path, task: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(PRE_HOOK)],
+        env={
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "TARGET_REPO_DIR": str(repo),
+            "FULLSEND_TASK": task,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _run_post_hook(iteration: Path, repo: Path, task: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(POST_HOOK)],
+        env={
+            "FULLSEND_VALIDATED_ITERATION_DIR": str(iteration / "output"),
+            "REPO_DIR": str(repo),
+            "FULLSEND_TASK": task,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def _run_validator(iteration: Path, repo: Path | str, task: str) -> subprocess.CompletedProcess[str]:
@@ -102,13 +179,97 @@ class TestDerivedResult:
         self, tmp_path: Path, task: str, review: str, plan: bool, expected: dict
     ) -> None:
         repo = tmp_path / "workspace"
-        _write_feature(repo, review=review, plan=plan)
+        feature = _write_feature(repo, review=review, plan=plan)
+        if task.startswith("/test-plan-create-cases"):
+            _complete_cases_run(feature)
         iteration = tmp_path / "iteration-1"
 
         result = _run_validator(iteration, repo, task)
 
         assert result.returncode == 0, result.stderr
         assert _result(iteration) == expected
+
+    @pytest.mark.parametrize(
+        ("task", "expected"),
+        [
+            pytest.param("/test-plan-create RHAISTRAT-123 --output-dir ./plans", "plans/example_feature", id="create"),
+            pytest.param(
+                "/test-plan-create RHAISTRAT-123 --output-dir plans/./", "plans/example_feature", id="create-dot"
+            ),
+            pytest.param("/test-plan-create-cases ./plans/./example_feature", "plans/example_feature", id="cases"),
+            pytest.param("/test-plan-create-cases ./plans/example_feature/.", "plans/example_feature", id="cases-tail"),
+        ],
+    )
+    def test_dot_components_derive_the_canonical_path(self, tmp_path: Path, task: str, expected: str) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        if "cases" in task:
+            _complete_cases_run(feature)
+        iteration = tmp_path / "iteration-1"
+        _write_agent_result(iteration, {"feature_dir": expected})
+
+        result = _run_validator(iteration, repo, task)
+
+        assert result.returncode == 0, result.stderr
+        assert _result(iteration) == {"feature_dir": expected}
+
+    @pytest.mark.parametrize(
+        ("task", "reported"),
+        [
+            pytest.param(CREATE_TASK.replace(" plans", " ./plans"), "./plans/example_feature", id="create"),
+            pytest.param("/test-plan-create-cases ./plans/example_feature", "./plans/example_feature", id="cases"),
+            pytest.param(
+                "/test-plan-create-cases ./plans/example_feature", "plans/./example_feature", id="cases-inner"
+            ),
+        ],
+    )
+    def test_agent_result_must_use_the_canonical_path(self, tmp_path: Path, task: str, reported: str) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        if "cases" in task:
+            _complete_cases_run(feature)
+        iteration = tmp_path / "iteration-1"
+        _write_agent_result(iteration, {"feature_dir": reported})
+
+        result = _run_validator(iteration, repo, task)
+
+        assert result.returncode != 0
+        assert "disagrees with the workspace-derived result" in result.stderr
+        assert '"feature_dir": "plans/example_feature"' in result.stderr
+
+    @pytest.mark.parametrize(
+        "task",
+        [
+            pytest.param("/test-plan-create RHAISTRAT-123 --output-dir ./plans/../plans", id="create"),
+            pytest.param("/test-plan-create-cases ./plans/../plans/example_feature", id="cases"),
+        ],
+    )
+    def test_dot_dot_components_stay_rejected(self, tmp_path: Path, task: str) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, task)
+
+        assert result.returncode != 0
+        assert "must be a relative path inside the target workspace" in result.stderr
+        assert not (iteration / "output" / "agent-result.json").exists()
+
+    @pytest.mark.parametrize("task", [CREATE_TASK, CASES_TASK], ids=["create", "cases"])
+    def test_symlinked_path_component_stays_rejected_with_dot_arguments(self, tmp_path: Path, task: str) -> None:
+        repo = tmp_path / "workspace"
+        real = _write_feature(tmp_path / "elsewhere")
+        _complete_cases_run(real)
+        (repo / "plans").mkdir(parents=True)
+        (repo / "plans" / "example_feature").symlink_to(real, target_is_directory=True)
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, task.replace(" plans", " ./plans"))
+
+        assert result.returncode != 0
+        assert "feature directory" in result.stderr
+        assert not (iteration / "output" / "agent-result.json").exists()
 
     def test_ignores_directories_without_both_markers(self, tmp_path: Path) -> None:
         repo = tmp_path / "workspace"
@@ -134,29 +295,20 @@ class TestDerivedResult:
         repo = tmp_path / "workspace"
         feature = _write_feature(repo, review=review, plan=plan)
         if task == CASES_TASK:
-            (feature / "test_cases").mkdir()
-            (feature / "test_cases" / "INDEX.md").write_text("# Cases\n", encoding="utf-8")
+            _complete_cases_run(feature)
         output_base = tmp_path / "host output"
         iteration = output_base / "sandbox" / "iteration-1"
 
         validation = _run_validator(iteration, repo, task)
-        post = subprocess.run(
-            [sys.executable, str(POST_HOOK)],
-            env={
-                "FULLSEND_VALIDATED_ITERATION_DIR": str(iteration / "output"),
-                "REPO_DIR": str(repo),
-                "FULLSEND_TASK": task,
-            },
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        post = _run_post_hook(iteration, repo, task)
 
         assert validation.returncode == 0, validation.stderr
         assert post.returncode == 0, post.stderr
         published = output_base / "plans" / "example_feature"
         assert (published / "TestPlanReview.md").read_text(encoding="utf-8") == review
         assert (published / "TestPlan.md").exists() is plan
+        if task == CASES_TASK:
+            assert (published / "test_cases" / "TC-E2E-001.md").read_text(encoding="utf-8") == FULLSEND_TEST_CASE
 
 
 class TestWorkspaceStateFailures:
@@ -292,7 +444,9 @@ class TestAgentResultCrossCheck:
         self, tmp_path: Path, task: str, review: str, plan: bool, reported: dict
     ) -> None:
         repo = tmp_path / "workspace"
-        _write_feature(repo, review=review, plan=plan)
+        feature = _write_feature(repo, review=review, plan=plan)
+        if task == CASES_TASK:
+            _complete_cases_run(feature)
         iteration = tmp_path / "iteration-1"
         _write_agent_result(iteration, reported)
 
@@ -312,3 +466,205 @@ class TestAgentResultCrossCheck:
 
         assert result.returncode != 0
         assert "Additional properties are not allowed" in result.stderr
+
+
+class TestCaseRunEvidence:
+    """/test-plan-create-cases succeeds only when this run updated the plan and README and wrote valid cases."""
+
+    def test_index_only_run_fails(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        (feature / BASELINE_NAME).write_text(json.dumps(_digests(feature)), encoding="utf-8")
+        (feature / "test_cases").mkdir()
+        (feature / "test_cases" / "INDEX.md").write_text(FULLSEND_CASES_INDEX, encoding="utf-8")
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "case generation did not update plans/example_feature/TestPlan.md" in result.stderr
+        assert not (iteration / "output" / "agent-result.json").exists()
+
+    def test_index_without_test_case_files_fails_even_when_plan_and_readme_changed(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        (feature / "test_cases" / "TC-E2E-001.md").unlink()
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "no TC-*.md test case" in result.stderr
+        assert not (iteration / "output" / "agent-result.json").exists()
+
+    def test_unchanged_readme_fails(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        baseline = json.loads((feature / BASELINE_NAME).read_text(encoding="utf-8"))
+        (feature / "README.md").write_text("# Feature\n", encoding="utf-8")
+        assert baseline["README.md"] == _digests(feature)["README.md"]
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "case generation did not update plans/example_feature/README.md" in result.stderr
+
+    def test_plan_without_index_link_fails(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        (feature / "TestPlan.md").write_text("# Test plan\nedited\n", encoding="utf-8")
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "TestPlan.md does not link test_cases/INDEX.md" in result.stderr
+
+    def test_missing_baseline_fails(self, tmp_path: Path) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature, baseline=False)
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert f"{BASELINE_NAME} is missing or unreadable" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("case_text", "index_text", "message"),
+        [
+            pytest.param(FULLSEND_TEST_CASE.replace("TC-E2E-001", "TC-E2E-002", 1), None, "test_case_id", id="id"),
+            pytest.param(
+                FULLSEND_TEST_CASE.replace("objectives: [1]", "objectives: []"), None, "objectives", id="objectives"
+            ),
+            pytest.param(FULLSEND_TEST_CASE.replace("priority: P0", "priority: high"), None, "priority", id="priority"),
+            pytest.param(FULLSEND_TEST_CASE, "# Test cases\n", "does not list it", id="unindexed"),
+        ],
+    )
+    def test_invalid_test_case_fails(
+        self, tmp_path: Path, case_text: str, index_text: str | None, message: str
+    ) -> None:
+        repo = tmp_path / "workspace"
+        feature = _write_feature(repo)
+        _complete_cases_run(feature)
+        (feature / "test_cases" / "TC-E2E-001.md").write_text(case_text, encoding="utf-8")
+        if index_text is not None:
+            (feature / "test_cases" / "INDEX.md").write_text(index_text, encoding="utf-8")
+        iteration = tmp_path / "iteration-1"
+
+        result = _run_validator(iteration, repo, CASES_TASK)
+
+        assert result.returncode != 0
+        assert "invalid test case plans/example_feature/test_cases/TC-E2E-001.md" in result.stderr
+        assert message in result.stderr
+
+
+class TestPreHook:
+    """pre-test-plan.sh inspects the task before the agent starts."""
+
+    @pytest.mark.parametrize("output_dir", ["plans", "./plans", "plans/./"])
+    def test_create_rejects_a_preexisting_feature_without_publishing_it(self, tmp_path: Path, output_dir: str) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+        _write_feature(repo)
+        task = f"/test-plan-create RHAISTRAT-123 --output-dir {output_dir}"
+
+        pre = _run_pre_hook(repo, task)
+
+        # No agent ran, so the validation loop and the post-hook are never reached.
+        assert pre.returncode != 0
+        assert "--output-dir already holds feature directories from an earlier run: plans/example_feature" in pre.stderr
+        assert not (repo / ".claude").exists()
+        assert (repo / "plans" / "example_feature" / "TestPlanReview.md").read_text() == FULLSEND_READY_REVIEW
+
+    def test_old_plan_alone_would_otherwise_pass_validation(self, tmp_path: Path) -> None:
+        """Why the pre-hook is needed: the validator alone accepts a lone old plan and the post-hook publishes it."""
+        repo = tmp_path / "workspace"
+        _write_feature(repo)
+        output_base = tmp_path / "host output"
+        iteration = output_base / "sandbox" / "iteration-1"
+
+        validation = _run_validator(iteration, repo, CREATE_TASK)
+        post = _run_post_hook(iteration, repo, CREATE_TASK)
+
+        assert validation.returncode == 0, validation.stderr
+        assert post.returncode == 0, post.stderr
+        assert (output_base / "plans" / "example_feature" / "TestPlanReview.md").exists()
+
+    def test_create_accepts_an_output_dir_without_feature_directories(self, tmp_path: Path) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+        partial = repo / "plans" / "partial_feature"
+        partial.mkdir(parents=True)
+        (partial / "TestPlanReview.md").write_text(FULLSEND_READY_REVIEW, encoding="utf-8")
+
+        pre = _run_pre_hook(repo, CREATE_TASK)
+
+        assert pre.returncode == 0, pre.stderr
+        assert (repo / ".claude" / "skills" / "test-plan-create").is_symlink()
+
+    def test_cases_records_the_plan_and_readme_digests(self, tmp_path: Path) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+        feature = _write_feature(repo)
+
+        pre = _run_pre_hook(repo, "/test-plan-create-cases ./plans/example_feature")
+
+        assert pre.returncode == 0, pre.stderr
+        assert json.loads((feature / BASELINE_NAME).read_text(encoding="utf-8")) == _digests(feature)
+
+    def test_cases_requires_an_existing_feature_directory(self, tmp_path: Path) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+
+        pre = _run_pre_hook(repo, CASES_TASK)
+
+        assert pre.returncode != 0
+        assert "the workspace has no feature directory plans/example_feature/" in pre.stderr
+
+    @pytest.mark.parametrize(
+        "task", ["/test-plan-create-cases ../x", "/test-plan-create RHAISTRAT-1 --output-dir ./.."]
+    )
+    def test_dot_dot_stays_rejected(self, tmp_path: Path, task: str) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+
+        pre = _run_pre_hook(repo, task)
+
+        assert pre.returncode != 0
+        assert "path must be relative and inside the target workspace" in pre.stderr
+
+    def test_completed_cases_run_publishes_a_real_case_without_an_agent_result(self, tmp_path: Path) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+        feature = _write_feature(repo)
+        task = "/test-plan-create-cases ./plans/example_feature"
+        assert _run_pre_hook(repo, task).returncode == 0
+        # The agent now does the work of /test-plan-create-cases but writes no agent-result.json.
+        _complete_cases_run(feature, baseline=False)
+        output_base = tmp_path / "host output"
+        iteration = output_base / "sandbox" / "iteration-1"
+
+        validation = _run_validator(iteration, repo, task)
+        post = _run_post_hook(iteration, repo, task)
+
+        assert validation.returncode == 0, validation.stderr
+        assert post.returncode == 0, post.stderr
+        assert _result(iteration) == {"feature_dir": "plans/example_feature"}
+        published = output_base / "plans" / "example_feature" / "test_cases"
+        assert (published / "TC-E2E-001.md").read_text(encoding="utf-8") == FULLSEND_TEST_CASE
+
+    def test_index_only_cases_run_fails_and_publishes_nothing(self, tmp_path: Path) -> None:
+        repo = _fake_checkout(tmp_path / "checkout")
+        feature = _write_feature(repo)
+        assert _run_pre_hook(repo, CASES_TASK).returncode == 0
+        (feature / "test_cases").mkdir()
+        (feature / "test_cases" / "INDEX.md").write_text(FULLSEND_CASES_INDEX, encoding="utf-8")
+        output_base = tmp_path / "host output"
+        iteration = output_base / "sandbox" / "iteration-1"
+
+        validation = _run_validator(iteration, repo, CASES_TASK)
+
+        assert validation.returncode != 0
+        assert "did not update" in validation.stderr
+        assert not (iteration / "output" / "agent-result.json").exists()
+        assert not (output_base / "plans").exists()
