@@ -248,6 +248,20 @@ class TestGeneratedPlanEvidenceContracts:
         assert "TBD — Resolution:" in revision_instructions
         assert "TBD — pending" not in revision_instructions
 
+    def test_revise_prompt_forbids_ungrounded_claims_on_unrepairable_deficiencies(self):
+        revision_instructions = _normalise_whitespace(REVISE_PROMPT_PATH.read_text())
+
+        assert (
+            "Every claim a revision introduces (roles, role bindings, versions, resource names, test data, "
+            "endpoints, resolution paths) must be traceable to the strategy at `{STRATEGY_FILE_PATH}`"
+        ) in revision_instructions
+        assert "Review feedback is not a source" in revision_instructions
+        assert "the loop terminates at the cycle cap" in revision_instructions
+        assert (
+            "An unrepairable deficiency is not an edit: when every remaining deficiency would need content "
+            "absent from the strategy and the read additional documents, make no edit and set `auto_revised=false`"
+        ) in revision_instructions
+
     def test_scope_fidelity_enforcement_documents_every_capped_evidence_input(self):
         score_prompt = SCORE_PROMPT_PATH.read_text()
         scope_fidelity_section = score_prompt.split("### 3. SCOPE FIDELITY", maxsplit=1)[1].split(

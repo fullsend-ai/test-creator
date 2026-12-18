@@ -40,6 +40,7 @@ For each criterion that scored < 2:
 3. Preserve all content in sections not mapped to failing criteria
 
 **Key constraints:**
+- **Grounding rule, every criterion**: Every claim a revision introduces (roles, role bindings, versions, resource names, test data, endpoints, resolution paths) must be traceable to the strategy at `{STRATEGY_FILE_PATH}` or a `kind=="local", status=="read"` additional document. Review feedback is not a source: a demand for named roles or concrete details does not authorize inventing them. When a deficiency cannot be repaired from those sources, leave the affected text unchanged (keep its TBD as written) and note it in the Revision History instead of fabricating content to satisfy the scorer. A criterion that stays below 2 is the expected outcome; the loop terminates at the cycle cap.
 - **Section 4, any criterion**: Before removing or flagging a Section 4 entry for any reason (Grounding, Scope Fidelity, or Consistency), check the review file's Grounding Cross-Reference for that entry. If it's already marked "Grounded" or "Extrapolated", it has a settled source — via the strategy or a `kind=="local", status=="read"` additional document — and must not be removed.
 - **Grounding**: Never fabricate details. Search both the strategy and any `kind=="local", status=="read"` additional document content for justification before concluding an entry is unsupported. If the strategy identifies a resolving document, use `TBD — Resolution: obtain the missing detail from {identified document}`; otherwise remove the unsupported entry.
 - **Specificity**: Replace generic phrases, don't just add feature names as prefixes. The priority definitions and risks should describe scenarios that only apply to this feature.
@@ -55,7 +56,7 @@ If you made one or more actual edits to `TestPlan.md`, set `auto_revised=true`:
 (cd -P "{CLAUDE_SKILL_DIR}/../.." && uv run python scripts/frontmatter.py set "{FEATURE_DIR}/TestPlanReview.md" auto_revised=true)
 ```
 
-If you could not make any safe edits (for example, source material is missing), set `auto_revised=false`:
+If you could not make any safe edits (for example, source material is missing), set `auto_revised=false`. An unrepairable deficiency is not an edit: when every remaining deficiency would need content absent from the strategy and the read additional documents, make no edit and set `auto_revised=false`:
 
 ```bash
 (cd -P "{CLAUDE_SKILL_DIR}/../.." && uv run python scripts/frontmatter.py set "{FEATURE_DIR}/TestPlanReview.md" auto_revised=false)
