@@ -620,24 +620,16 @@ class TestApplyScoreCaps:
         assert result["pass"] is False
 
     @pytest.mark.parametrize(
-        "ac_citations_result, ac_coverage_result, scope_coverage_result, failed_gates",
+        "ac_citations_result, ac_coverage_result, scope_coverage_result",
         (
-            pytest.param(INVALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_COVERAGE, "ac_citations", id="ac-citations"),
-            pytest.param(VALID_CITATIONS, INVALID_COVERAGE, VALID_SCOPE_COVERAGE, "ac_coverage", id="ac-coverage"),
-            pytest.param(
-                VALID_CITATIONS, VALID_COVERAGE, INVALID_SCOPE_COVERAGE, "scope_coverage", id="scope-coverage"
-            ),
-            pytest.param(
-                INVALID_CITATIONS,
-                INVALID_COVERAGE,
-                INVALID_SCOPE_COVERAGE,
-                "ac_citations, ac_coverage, scope_coverage",
-                id="all-gates",
-            ),
+            pytest.param(INVALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_COVERAGE, id="ac-citations"),
+            pytest.param(VALID_CITATIONS, INVALID_COVERAGE, VALID_SCOPE_COVERAGE, id="ac-coverage"),
+            pytest.param(VALID_CITATIONS, VALID_COVERAGE, INVALID_SCOPE_COVERAGE, id="scope-coverage"),
+            pytest.param(INVALID_CITATIONS, INVALID_COVERAGE, INVALID_SCOPE_COVERAGE, id="all-gates"),
         ),
     )
     def test_failed_gate_caps_ready_verdict_to_revise(
-        self, ac_citations_result, ac_coverage_result, scope_coverage_result, failed_gates
+        self, ac_citations_result, ac_coverage_result, scope_coverage_result
     ):
         # Total 8, Actionability 2, no zeros: Ready by the scores alone, and Scope Fidelity is
         # already 1, so no score cap fires — only the gates-block-Ready rule can lower the verdict.

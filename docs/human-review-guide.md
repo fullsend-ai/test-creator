@@ -7,7 +7,7 @@
 > | Label | Meaning |
 > |-------|---------|
 > | `test-plan-auto-created` | AI generated the test plan |
-> | `test-plan-rubric-pass` | Automated rubric scored >= 8/10, no zeros, AND actionability == 2 |
+> | `test-plan-rubric-pass` | Automated rubric scored >= 8/10, no zeros, AND actionability == 2, AND no failed deterministic gate |
 > | `test-plan-rubric-revise` | Automated rubric scored Revise verdict (qualifying total but a criterion below 2, including a blocking Actionability gap) |
 > | `test-plan-rubric-fail` | Automated rubric scored < 7, or any criterion scored 0 |
 > | `test-plan-auto-revised` | AI applied at least one auto-revision cycle |
@@ -96,7 +96,7 @@ each scored 0-2.
 > **Note**: A Ready plan may carry advisory actionability gaps. The frontmatter `pass` boolean is
 > a lower floor (total >= 7, no
 > zeros) than the `test-plan-rubric-pass` Jira label (>= 8, no zeros, AND
-> actionability == 2). A Revise-verdict plan can have `pass: true` while
+> actionability == 2, AND no failed deterministic gate). A Revise-verdict plan can have `pass: true` while
 > still being labeled `test-plan-rubric-revise` -- the two are intentionally
 > decoupled, not inconsistent.
 
