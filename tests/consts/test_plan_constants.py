@@ -428,6 +428,7 @@ author: QE Team
 |-----------|------|---------|
 | `/v1/chat/completions` | REST | Chat inference |
 | Inference gRPC | gRPC | Streaming inference |
+| `kale.rpc.nb.list_examples` | RPC | Notebook example listing |
 | `oc get` | CLI | Cluster inspection |
 | NemoGuardrails CRD | CRD | Guardrail configuration |
 | Dashboard model page | UI | Model management |

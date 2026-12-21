@@ -98,7 +98,7 @@ fields consumed during setup — those belong in test case preconditions.}
 
 | Interface | Type | Purpose |
 |-----------|------|---------|
-| {interface} | {REST/gRPC/UI/CLI/CRD} | {purpose} |
+| {interface} | {REST/gRPC/RPC/UI/CLI/CRD} | {purpose} |
 
 ---
 
