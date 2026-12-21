@@ -4,7 +4,7 @@ description: Browser-based UI test execution against live ODH/RHOAI clusters. Lo
 argument-hint: "(run after ui_prepare.py - no arguments)"
 user-invocable: true
 model: claude-opus-4-6
-allowedTools:
+allowed-tools:
   # Security note: ui_assert.py accepts --js with arbitrary JavaScript that
   # executes in the authenticated browser session. This is intentional — TC
   # assertions require evaluating DOM state. Mitigations: the CDP port is

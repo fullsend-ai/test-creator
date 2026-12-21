@@ -4,7 +4,7 @@ description: Generate a test plan from a strategy (RHAISTRAT or RHOAIENG), with 
 argument-hint: <JIRA_KEY> [COMPANION_DOC_PATH...]
 user-invocable: true
 model: claude-opus-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Write
   - Bash

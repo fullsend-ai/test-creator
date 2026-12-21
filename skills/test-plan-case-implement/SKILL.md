@@ -4,7 +4,7 @@ description: "Generate executable test automation code from test case specificat
 argument-hint: "<FEATURE_SOURCE> [--test-cases TC-ID,TC-ID] [--target-repo PATH]"
 user-invocable: true
 model: claude-opus-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Write
   - Edit

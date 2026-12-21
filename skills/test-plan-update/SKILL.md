@@ -4,7 +4,7 @@ description: Update an existing test plan with new documentation (ADR, API specs
 argument-hint: "<SOURCE> [<NEW_DOC_PATH>...]"
 user-invocable: true
 model: claude-opus-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Write
   - Edit

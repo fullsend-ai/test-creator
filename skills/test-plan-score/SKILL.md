@@ -4,7 +4,7 @@ description: Score an existing test plan using the quality rubric without trigge
 argument-hint: <feature_dir>
 user-invocable: true
 model: claude-sonnet-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Bash
   - Glob

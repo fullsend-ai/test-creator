@@ -2,7 +2,7 @@
 name: test-plan-analyze-risks
 description: Analyzes strategy, optional ADR, and optional design spec to determine test levels, test types, priority definitions, non-functional requirements, and risks with mitigations. Use for identifying what needs testing, how to prioritize test coverage, and what risks to mitigate.
 context: fork
-allowedTools: Read
+allowed-tools: Read
 model: claude-sonnet-4-6
 user-invocable: false
 ---

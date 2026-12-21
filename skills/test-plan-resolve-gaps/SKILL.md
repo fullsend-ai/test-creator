@@ -4,7 +4,7 @@ description: Cross-reference existing test plan gaps with new analyzer findings 
 user-invocable: false
 context: fork
 model: claude-sonnet-4-6
-allowedTools:
+allowed-tools:
   - Read
 ---
 
