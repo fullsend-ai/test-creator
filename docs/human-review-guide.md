@@ -58,7 +58,7 @@ Every test plan -- whether triggered manually or by the agentic CI
 pipeline -- has already passed through automated generation and scoring.
 The path forward depends on the rubric verdict:
 
-- **Rubric-pass** (>= 8/10, no zeros, actionability == 2) -- The plan meets baseline
+- **Rubric-pass** (>= 8/10, no zeros, actionability == 2, no failed deterministic gate) -- The plan meets baseline
   quality. It may still contain non-blocking actionability advisories listed in
   `TestPlanGaps.md`. Review for domain accuracy, then approve or request changes.
 - **Rubric-revise** (total >= 7, no zeros, but not Ready) -- The plan qualifies but has
@@ -85,9 +85,13 @@ each scored 0-2.
 
 | Verdict | Trigger | Meaning |
 |---------|---------|---------|
-| **Ready** | total >= 8, no zeros, actionability == 2 | Baseline quality met -- proceed to review |
+| **Ready** | total >= 8, no zeros, actionability == 2, no failed deterministic gate | Baseline quality met -- proceed to review |
 | **Revise** | total >= 7, no zeros (but not Ready) | Minor improvements needed |
 | **Rework** | total < 7 or any zero | Significant issues -- needs source docs |
+
+> **Note**: Failed deterministic gates block Ready. If the `ac_citations`, `ac_coverage`, or
+> `scope_coverage` check fails, the verdict is at most Revise regardless of total. The review
+> frontmatter records `verdict_capped_by_gates: true` when this rule lowered the verdict.
 
 > **Note**: A Ready plan may carry advisory actionability gaps. The frontmatter `pass` boolean is
 > a lower floor (total >= 7, no

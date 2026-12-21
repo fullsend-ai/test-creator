@@ -278,6 +278,13 @@ SCHEMAS = {
                 },
             },
         },
+        # Set by enforce_citation_gate.py when a failed deterministic gate (ac_citations,
+        # ac_coverage, scope_coverage) lowered a Ready verdict to Revise; validate() then
+        # expects the gate-capped verdict from scores.*.
+        "verdict_capped_by_gates": {
+            "type": "bool",
+            "required": False,
+        },
         "error": {
             "type": "string",
             "required": False,
@@ -313,7 +320,7 @@ requires updating both (and the ``scores`` sub-fields in ``SCHEMAS["test-plan-re
 """
 
 
-def compute_verdict_and_pass(scores: dict) -> tuple[str, int, bool]:
+def compute_verdict_and_pass(scores: dict, gates_failed: bool = False) -> tuple[str, int, bool]:
     """Single Python authority for the review verdict/pass formula.
 
     Implements the rubric rules documented in
@@ -327,9 +334,14 @@ def compute_verdict_and_pass(scores: dict) -> tuple[str, int, bool]:
 
     Args:
         scores: dict mapping each criterion name to its int score (0-2).
-        The verdict is computed from the total and the no_zero flag, with an
-        additional gate on actionability==2 for the Ready verdict:
+        gates_failed: True when any of the deterministic ``ac_citations``,
+            ``ac_coverage``, or ``scope_coverage`` gates failed. A failed gate
+            blocks Ready regardless of the total, so the verdict is at most Revise.
+        The verdict is computed from the total and the no_zero flag, with
+        additional gates on actionability==2 and the deterministic gates for
+        the Ready verdict:
         - Ready: total >= 8 AND no criterion scored 0 AND actionability == 2
+          AND no deterministic gate failed
         - Revise: total >= 7 AND no criterion scored 0 (but not Ready)
         - Rework: total < 7 OR any criterion scored 0
 
@@ -337,12 +349,12 @@ def compute_verdict_and_pass(scores: dict) -> tuple[str, int, bool]:
         (verdict, total_score, passed) where *verdict* is one of
         ``"Ready"``/``"Revise"``/``"Rework"``, *total_score* is the sum of
         all criterion scores, and *passed* is the rubric-pass boolean
-        (unchanged — actionability does not gate pass).
+        (unchanged — neither actionability nor the deterministic gates gate pass).
     """
     total = sum(scores[k] for k in REVIEW_CRITERIA)
     no_zero = all(scores[k] > 0 for k in REVIEW_CRITERIA)
     actionability_ok = scores["actionability"] == 2
-    if total >= 8 and no_zero and actionability_ok:
+    if total >= 8 and no_zero and actionability_ok and not gates_failed:
         verdict = "Ready"
     elif total >= 7 and no_zero:
         verdict = "Revise"
@@ -550,7 +562,9 @@ def validate(data, schema_type):
         score = data.get("score")
         if isinstance(scores, dict) and isinstance(score, int):
             if all(isinstance(scores.get(k), int) for k in REVIEW_CRITERIA):
-                expected_verdict, expected_total, expected_pass = compute_verdict_and_pass(scores)
+                expected_verdict, expected_total, expected_pass = compute_verdict_and_pass(
+                    scores, gates_failed=data.get("verdict_capped_by_gates") is True
+                )
                 if score != expected_total:
                     errors.append(f"score: expected {expected_total} from scores.*, got {score}")
                 if data.get("verdict") != expected_verdict:

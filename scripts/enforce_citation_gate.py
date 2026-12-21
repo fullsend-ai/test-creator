@@ -13,7 +13,8 @@ with the already-computed results, and injecting a deterministic feedback
 note (which objectives are uncited/invalid, which AC numbers are missing, which Section 2.1
 levels are disallowed, which sections have boilerplate language, which blocking actionability
 gaps remain, or why Actionability was raised) so the revise agent has something concrete to act on
-even if the review agent's own prose feedback missed it.
+even if the review agent's own prose feedback missed it. A failed ac_citations, ac_coverage, or
+scope_coverage gate also blocks a Ready verdict: the gate lowers it to Revise, whatever the total.
 
 Usage:
     python3 scripts/enforce_citation_gate.py <feature_dir> \
@@ -118,14 +119,26 @@ def _build_feedback_note(
     actionability_capped: bool,
     specificity_capped: bool,
     actionability_raised: bool,
+    verdict_capped_by_gates: bool,
 ) -> str:
     lines: list[str] = []
 
-    if scope_fidelity_capped:
+    if verdict_capped_by_gates:
+        failed = _failed_ready_gates(ac_citations_result, ac_coverage_result, scope_coverage_result)
         lines.append(
-            "**Automated correction (deterministic citation/scope gate)**: Scope Fidelity was "
-            "capped to 1/2 — the recorded score did not reflect this."
+            "**Automated correction (deterministic gates block Ready)**: the verdict was capped to "
+            f"Revise because these deterministic gates failed: {', '.join(failed)}. A plan with a failed "
+            "gate cannot be Ready, whatever its total."
         )
+
+    if scope_fidelity_capped or verdict_capped_by_gates:
+        if scope_fidelity_capped:
+            if lines:
+                lines.append("")
+            lines.append(
+                "**Automated correction (deterministic citation/scope gate)**: Scope Fidelity was "
+                "capped to 1/2 — the recorded score did not reflect this."
+            )
         uncited = ac_citations_result.get("uncited") or []
         invalid = ac_citations_result.get("invalid_citations") or []
         if uncited:
@@ -401,6 +414,18 @@ def _validate_boilerplate_for_capping(result: dict, name: str) -> None:
         raise ValueError(f"{name}.total_violations must be an integer")
 
 
+def _failed_ready_gates(
+    ac_citations_result: dict, ac_coverage_result: dict, scope_coverage_result: dict | None
+) -> list[str]:
+    """Names of the deterministic gates that failed and therefore block a Ready verdict."""
+    gates = (
+        ("ac_citations", ac_citations_result),
+        ("ac_coverage", ac_coverage_result),
+        ("scope_coverage", scope_coverage_result),
+    )
+    return [name for name, result in gates if result is not None and not result["valid"]]
+
+
 def cap_scope_fidelity(
     scores: dict,
     ac_citations_result: dict,
@@ -433,7 +458,8 @@ def cap_scope_fidelity(
         return {"overridden": False, "scores": scores}
 
     scores["scope_fidelity"] = 1
-    verdict, score, passed = compute_verdict_and_pass(scores)
+    gates_failed = bool(_failed_ready_gates(ac_citations_result, ac_coverage_result, scope_coverage_result))
+    verdict, score, passed = compute_verdict_and_pass(scores, gates_failed=gates_failed)
     return {"overridden": True, "scores": scores, "score": score, "pass": passed, "verdict": verdict}
 
 
@@ -495,6 +521,10 @@ def apply_score_caps(
     Specificity is capped against the *post-Scope-Fidelity* scores dict (not the original), so
     if both criteria need correcting, the final score/verdict/pass reflect both — not just
     whichever cap ran last with its own isolated view of `scores`.
+
+    A failed ac_citations, ac_coverage, or scope_coverage gate also blocks Ready: the verdict is at
+    most Revise whatever the total. `verdict_capped_by_gates` is true when that rule changed the
+    verdict the final scores alone would give.
     """
     _validate_required_quality_result(
         scope_coverage_result, "scope_coverage_result", _validate_scope_coverage_for_capping
@@ -515,24 +545,25 @@ def apply_score_caps(
     actionability_capped = actionability_cap_result.get("actionability_capped", False)
     actionability_raised = actionability_cap_result.get("actionability_raised", False)
     specificity_capped = specificity_result["overridden"]
-    if not scope_fidelity_capped and not actionability_overridden and not specificity_capped:
-        return {"overridden": False, "scores": specificity_result["scores"]}
 
-    final = (
-        specificity_result
-        if specificity_capped
-        else (actionability_cap_result if actionability_overridden else scope_result)
-    )
+    final_scores = specificity_result["scores"]
+    gates_failed = bool(_failed_ready_gates(ac_citations_result, ac_coverage_result, scope_coverage_result))
+    verdict, score, passed = compute_verdict_and_pass(final_scores, gates_failed=gates_failed)
+    verdict_capped_by_gates = verdict != compute_verdict_and_pass(final_scores)[0]
+    if not (scope_fidelity_capped or actionability_overridden or specificity_capped or verdict_capped_by_gates):
+        return {"overridden": False, "scores": final_scores}
+
     return {
         "overridden": True,
-        "scores": final["scores"],
-        "score": final["score"],
-        "pass": final["pass"],
-        "verdict": final["verdict"],
+        "scores": final_scores,
+        "score": score,
+        "pass": passed,
+        "verdict": verdict,
         "scope_fidelity_capped": scope_fidelity_capped,
         "actionability_capped": actionability_capped,
         "actionability_raised": actionability_raised,
         "specificity_capped": specificity_capped,
+        "verdict_capped_by_gates": verdict_capped_by_gates,
     }
 
 
@@ -581,7 +612,14 @@ def enforce_citation_gate(
     actionability_capped = result["actionability_capped"]
     actionability_raised = result["actionability_raised"]
     specificity_capped = result["specificity_capped"]
+    verdict_capped_by_gates = result["verdict_capped_by_gates"]
+    scores_changed = scope_fidelity_capped or actionability_capped or actionability_raised or specificity_capped
+    # A review this gate already capped records the capped verdict, so a re-run is a no-op.
+    if not scores_changed and data.get("verdict") == verdict:
+        return {"overridden": False}
     updates = {"scores": scores, "score": score, "pass": passed, "verdict": verdict}
+    if verdict_capped_by_gates or "verdict_capped_by_gates" in data:
+        updates["verdict_capped_by_gates"] = verdict_capped_by_gates
 
     # Built before anything is written, deliberately: if this raises on a malformed result
     # that somehow slipped past _require_valid_field, the frontmatter must not already be
@@ -598,6 +636,7 @@ def enforce_citation_gate(
         actionability_capped,
         specificity_capped,
         actionability_raised,
+        verdict_capped_by_gates,
     )
 
     # A first-pass review sets before_score/before_scores equal to score not a genuine prior-cycle baseline.
@@ -630,6 +669,7 @@ def enforce_citation_gate(
         "actionability_capped": actionability_capped,
         "actionability_raised": actionability_raised,
         "specificity_capped": specificity_capped,
+        "verdict_capped_by_gates": verdict_capped_by_gates,
     }
 
 

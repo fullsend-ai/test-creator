@@ -287,3 +287,36 @@ class TestComputeVerdictAndPass:
         )
         assert total == expected_total, f"{test_case_description}: expected total={expected_total}, got {total}"
         assert passed == expected_passed, f"{test_case_description}: expected passed={expected_passed}, got {passed}"
+
+    @pytest.mark.parametrize(
+        "scores, expected",
+        [
+            pytest.param(
+                {"specificity": 2, "grounding": 1, "scope_fidelity": 1, "actionability": 2, "consistency": 2},
+                ("Revise", 8, True),
+                id="ready-scores-capped-to-revise",
+            ),
+            pytest.param(
+                {"specificity": 2, "grounding": 2, "scope_fidelity": 2, "actionability": 2, "consistency": 2},
+                ("Revise", 10, True),
+                id="perfect-scores-capped-to-revise",
+            ),
+            pytest.param(
+                {"specificity": 2, "grounding": 1, "scope_fidelity": 1, "actionability": 1, "consistency": 2},
+                ("Revise", 7, True),
+                id="revise-unchanged",
+            ),
+            pytest.param(
+                {"specificity": 2, "grounding": 1, "scope_fidelity": 1, "actionability": 1, "consistency": 1},
+                ("Rework", 6, False),
+                id="rework-below-seven-unchanged",
+            ),
+            pytest.param(
+                {"specificity": 2, "grounding": 2, "scope_fidelity": 2, "actionability": 2, "consistency": 0},
+                ("Rework", 8, False),
+                id="rework-zero-unchanged",
+            ),
+        ],
+    )
+    def test_failed_gates_block_ready(self, scores, expected):
+        assert compute_verdict_and_pass(scores, gates_failed=True) == expected

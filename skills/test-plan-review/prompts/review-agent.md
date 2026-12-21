@@ -63,6 +63,11 @@ Parse the total score and per-criterion scores from the assessment:
 | **Revise** | Total >= 7 AND no criterion scored 0 (but not meeting Ready bar) |
 | **Rework** | Total < 7 OR any criterion scored 0 |
 
+Failed deterministic gates block Ready: if `ac_citations`, `ac_coverage`, or `scope_coverage` fails,
+the verdict is at most **Revise** regardless of total. Still record the verdict from the table above;
+`enforce_citation_gate.py` applies this cap after the review file is written and sets
+`verdict_capped_by_gates`. Do not set that field yourself.
+
 An Actionability score of 2/2 is compatible with non-empty `advisory_gaps` in the deterministic
 actionability result. Only `bare_tbd` and `missing_details` are blocking evidence; advisory gaps
 must remain visible in the review feedback but do not lower a score or require revision by
