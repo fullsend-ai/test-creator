@@ -198,7 +198,17 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
       done
       ```
 
-   b. **Ask for confirmation** via AskUserQuestion:
+   b. **Non-interactive check**:
+      ```bash
+      # exits 1 when interactive; read the flag, not the exit code
+      interactive=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && \
+        uv run python scripts/validate.py check-interactive | jq -r '.interactive') || true
+      ```
+
+      If `interactive` is `false` (`CLAUDE_NON_INTERACTIVE`/`CI` set) or the AskUserQuestion
+      tool is not available (headless), do NOT ask. Regenerate by default and go to step d.
+
+   c. **Otherwise** you MUST call the AskUserQuestion tool. Never ask in prose and end your turn:
       > **Regeneration Mode**
       >
       > Found <existing_count> existing test cases in `test_cases/`.
@@ -208,9 +218,9 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
       >
       > Proceed with regeneration? [yes/no]
 
-   c. If **no**: Exit without changes
+      If **no**: Exit without changes
 
-   d. If **yes**: Continue to Step 3 with `REGENERATION_MODE=true`
+   d. If **yes**, or regenerating by default: Continue to Step 3 with `REGENERATION_MODE=true`
 
 3. **If `mode = "create"`** (no existing test cases):
    - Continue to Step 3 with `REGENERATION_MODE=false`

@@ -5,7 +5,11 @@ Ensures skills/test-plan-create/test-plan-template.md stays in sync with
 the deterministic validators that check LLM-generated output against it.
 """
 
+import os
 import re
+import shlex
+import subprocess
+import sys
 
 import pytest
 
@@ -48,6 +52,8 @@ _OPTION_1_MARKER = "**If option 1:**"
 _OPTION_2_MARKER = "**If option 2:**"
 _LABEL_STAMPING_START = "### Step 4.5: Stamp rubric verdict label"
 _LABEL_STAMPING_END = "### What this skill does NOT do"
+_REGEN_STEP_START = "### Step 2.5: Detect Regeneration Mode"
+_REGEN_STEP_END = "### Step 3: Design and Generate Test Cases"
 
 _E2E_COVERAGE_CONTRACT_PATHS = (
     REVIEW_SKILL_PATH,
@@ -222,6 +228,80 @@ class TestCreateSkillLabelStampingContract:
             "Label stamping is **non-blocking**",
         ):
             assert marker in label_section
+
+
+class TestCreateCasesRegenerationConfirmationContract:
+    """Step 2.5 must not stall on an unanswered prose question in headless/CI sessions (#125)."""
+
+    @staticmethod
+    def _regeneration_step_text():
+        instructions = CREATE_CASES_SKILL_PATH.read_text()
+
+        assert instructions.count(_REGEN_STEP_START) == 1
+        return instructions.split(_REGEN_STEP_START, maxsplit=1)[1].split(_REGEN_STEP_END, maxsplit=1)[0]
+
+    def test_non_interactive_check_precedes_the_confirmation_prompt(self):
+        step = _normalise_whitespace(self._regeneration_step_text())
+
+        check_index = step.find("scripts/validate.py check-interactive")
+        prompt_index = step.find("Otherwise** you MUST call the AskUserQuestion tool")
+
+        assert check_index >= 0
+        assert prompt_index > check_index
+
+    def test_non_interactive_or_missing_tool_regenerates_without_asking(self):
+        step = _normalise_whitespace(self._regeneration_step_text())
+
+        assert "CLAUDE_NON_INTERACTIVE" in step
+        assert "the AskUserQuestion tool is not available" in step
+        assert "do NOT ask. Regenerate by default" in step
+        assert "regenerating by default: Continue to Step 3 with `REGENERATION_MODE=true`" in step
+
+    def test_interactive_confirmation_requires_the_tool_not_prose(self):
+        step = _normalise_whitespace(self._regeneration_step_text())
+
+        assert "Otherwise** you MUST call the AskUserQuestion tool" in step
+        assert "Never ask in prose" in step
+
+    def test_create_mode_does_not_prompt(self):
+        step = _normalise_whitespace(self._regeneration_step_text())
+
+        create_branch = step.split('If `mode = "create"`', maxsplit=1)[1]
+
+        assert "REGENERATION_MODE=false" in create_branch
+        assert "AskUserQuestion" not in create_branch
+
+    @pytest.mark.parametrize(
+        "env_vars, expected",
+        [
+            pytest.param({"CLAUDE_NON_INTERACTIVE": "true"}, "false", id="claude-non-interactive"),
+            pytest.param({"CI": "true"}, "false", id="ci"),
+            pytest.param({}, "true", id="interactive"),
+        ],
+    )
+    def test_check_interactive_block_sets_flag_under_strict_shell(self, env_vars, expected):
+        blocks = re.findall(r"```bash\n(.*?)```", self._regeneration_step_text(), re.DOTALL)
+        matching = [b for b in blocks if "check-interactive" in b]
+        assert len(matching) == 1, "Step 2.5 must have exactly one check-interactive shell block"
+        block = matching[0]
+        # Run the real validate.py instead of `uv run python`, without syncing an environment.
+        uv_stub = f'uv() {{ shift 2; {shlex.quote(sys.executable)} "$@"; }}\n'
+        env = {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "CLAUDE_SKILL_DIR": str(CREATE_CASES_SKILL_PATH.parent),
+            "PYTHONPATH": str(REPO_ROOT),
+            **env_vars,
+        }
+
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", f'{uv_stub}{block}\nprintf "%s\\n" "$interactive"\n'],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        assert result.stdout.strip() == expected
 
 
 class TestGeneratedPlanEvidenceContracts:
