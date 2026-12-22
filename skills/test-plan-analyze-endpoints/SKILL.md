@@ -105,7 +105,7 @@ Plus one objective per NFR with concrete grounding, citing
 
 | Interface | Type | Purpose |
 |-----------|------|---------|
-| {interface} | {REST/gRPC/UI/CLI/CRD} | {purpose} |
+| {interface} | {REST/gRPC/RPC/UI/CLI/CRD} | {purpose} |
 
 ### Pending Details
 {List any functionality described in the strategy that lacks concrete interface details. If none, write "None — all interfaces fully specified."}

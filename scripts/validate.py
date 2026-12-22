@@ -376,7 +376,7 @@ def validate_category_prefixes(testplan_path: str) -> dict:
 
 
 INTERFACE_TABLE_COLUMNS = ["Interface", "Type", "Purpose"]
-ALLOWED_INTERFACE_TYPES = frozenset({"REST", "gRPC", "UI", "CLI", "CRD"})
+ALLOWED_INTERFACE_TYPES = frozenset({"REST", "gRPC", "RPC", "UI", "CLI", "CRD"})
 MARKDOWN_SEPARATOR_CELL_RE = re.compile(r"^:?-+:?$")
 E2E_OR_UI_REFERENCE_RE = re.compile(r"(?<![\w-])TC-(?:E2E|UI)-[A-Za-z0-9]+(?![\w-])")
 
@@ -970,7 +970,7 @@ def main():
     p_readme.set_defaults(func=cmd_readme)
 
     p_iface = subparsers.add_parser(
-        "interface-types", help="Check Section 4 interface types against REST/gRPC/UI/CLI/CRD allowlist"
+        "interface-types", help="Check Section 4 interface types against REST/gRPC/RPC/UI/CLI/CRD allowlist"
     )
     p_iface.add_argument("testplan_path", help="Path to TestPlan.md")
     p_iface.set_defaults(func=cmd_interface_types)

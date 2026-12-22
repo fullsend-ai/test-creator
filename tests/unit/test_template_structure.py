@@ -89,7 +89,7 @@ class TestTemplateSection4Structure:
         result = validate_interface_types(str(TEMPLATE_PATH))
 
         assert result["header"] == ["Interface", "Type", "Purpose"]
-        assert "{REST/gRPC/UI/CLI/CRD}" in TEMPLATE_PATH.read_text()
+        assert "{REST/gRPC/RPC/UI/CLI/CRD}" in TEMPLATE_PATH.read_text()
 
     def test_template_has_no_bold_pseudo_headings(self):
         result = validate_structure(str(TEMPLATE_PATH))
