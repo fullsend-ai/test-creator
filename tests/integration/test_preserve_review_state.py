@@ -192,3 +192,28 @@ class TestPreserveReviewState(unittest.TestCase):
         final_history = preserve_review_state._extract_revision_history(review_path)
         self.assertEqual(final_history, current_history)
         self.assertEqual(final_history.count("### Cycle 1 Revision"), 1)
+
+    def test_two_cycle_loop_history_ends_with_reassessment_of_final_revision(self):
+        state_path = os.path.join(self.tempdir, ".review-state.json")
+        review_path = os.path.join(self.tempdir, "TestPlanReview.md")
+        history = "Initial assessment"
+
+        for cycle in (1, 2):
+            history = f"{history}\n\n### Cycle {cycle} Revision\n- **Actionability**: filled TBDs"
+            review_path = _write_review(self.tempdir, history, auto_revised=True)
+            preserve_review_state.save(self.tempdir)
+
+            os.remove(review_path)
+            review_path = _write_review(
+                self.tempdir, f"### Re-assessment after Cycle {cycle}\n- re-scored", auto_revised=None
+            )
+            preserve_review_state.restore(self.tempdir)
+            history = preserve_review_state._extract_revision_history(review_path)
+
+        self.assertTrue(history.endswith("### Re-assessment after Cycle 2\n- re-scored"))
+        self.assertEqual(history.count("### Cycle 1 Revision"), 1)
+        self.assertEqual(history.count("### Cycle 2 Revision"), 1)
+        self.assertLess(history.index("### Re-assessment after Cycle 1"), history.index("### Cycle 2 Revision"))
+        restored, _ = read_frontmatter_validated(review_path, "test-plan-review")
+        self.assertIs(restored["auto_revised"], True)
+        self.assertFalse(os.path.exists(state_path))

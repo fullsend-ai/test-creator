@@ -227,6 +227,7 @@ model:
 - `{FEATURE_DIR}` = feature directory path
 - `{ASSESSMENT_TEXT}` = full output from the score agent (Step 2)
 - `{FIRST_PASS}` = `true` (first assessment cycle)
+- `{CYCLE}` = `0` on the first pass; `reassess_cycle` on Step 4f re-reviews
 
 The review agent writes rubric scores, feedback, and validated frontmatter to
 `<feature_dir>/TestPlanReview.md`.
@@ -283,11 +284,20 @@ reading of the scores — a Ready verdict with any `scores.*` below 2 still requ
 
 Initialize cycle counter: `reassess_cycle=0`
 
-**4a. Revision decision:** Continue only if the latest script decision says revise — `gate_next`
-from Step 3.5 on the first cycle, the 4h `filter_for_revision.py` output afterwards. Otherwise stop
-the loop and proceed to Step 5.
+The cap limits revise launches, not scoring: every revision that changes `TestPlan.md`, including
+the last, is re-scored (4d–4h) so the final review matches the shipped plan.
+
+**4a. Revision decision:** Continue only if `reassess_cycle < 2` and the latest script decision says
+revise — `gate_next` from Step 3.5 on the first cycle, the 4h `filter_for_revision.py` output
+afterwards. Otherwise stop the loop and proceed to Step 5.
 
 **4b. Launch revise agent (fork):**
+
+Increment `reassess_cycle`, then record the plan checksum:
+
+```bash
+plan_sum_before=$(cksum < <feature_dir>/TestPlan.md)
+```
 
 Read the revise agent prompt from `${CLAUDE_SKILL_DIR}/prompts/revise-agent.md`.
 
@@ -297,18 +307,23 @@ runtime resolution uses this review skill's active model:
 - `{FEATURE_DIR}` = feature directory path
 - `{STRATEGY_FILE_PATH}` = `strategy_file_path` from Step 1
 - `{ADDITIONAL_DOCS_CONTENT}` = `additional_docs_result` from Step 1 (refreshed by Step 4e on later cycles)
+- `{CYCLE}` = `reassess_cycle` (`1` or `2`)
 
-The revise agent edits TestPlan.md (only sections mapped to failing criteria) and sets `auto_revised=true`.
+The revise agent edits TestPlan.md (only sections mapped to failing criteria). `auto_revised` is
+cumulative: never reset to `false`.
 
-**4c. Check if reassessment is needed:**
+**4c. Check whether the plan changed:**
 
 ```bash
-(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py read <feature_dir>/TestPlanReview.md)
+plan_sum_after=$(cksum < <feature_dir>/TestPlan.md)
 ```
 
-If `auto_revised` is `false`, stop; the revise agent found nothing to change.
+If `plan_sum_after` equals `plan_sum_before`, stop and proceed to Step 5 (the latest review still
+describes the plan). Otherwise mark the review revised and continue to 4d — on every cycle, including the last:
 
-Increment `reassess_cycle`. If `reassess_cycle >= 2`, stop — max cycles reached. Proceed to Step 5.
+```bash
+(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py set <feature_dir>/TestPlanReview.md auto_revised=true)
+```
 
 **4d. Save cumulative state:**
 
@@ -373,7 +388,7 @@ Repeat Step 2 with revised TestPlan.md and recomputed results; omit Agent `model
 
 **4f. Re-review:** Omit the Agent `model` parameter as specified above.
 
-Repeat Step 3 with `{FIRST_PASS}=false`, then Step 3.5 against the recomputed Step 4e results.
+Repeat Step 3 with `{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`, then Step 3.5 against the recomputed Step 4e results.
 
 **4g. Restore before_scores and revision history:**
 
@@ -390,8 +405,8 @@ it, so ignore its `gate_next`):
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/filter_for_revision.py <feature_dir>)
 ```
 
-Branch only on this output: return to 4a on `REVISE` if cycles remain; otherwise (`SKIP`, or no
-cycles left) proceed to Step 5.
+Branch only on this output: return to 4a on `REVISE` (4a enforces the cycle cap); otherwise
+(`SKIP`) proceed to Step 5.
 
 ### Step 5: Present Results
 

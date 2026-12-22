@@ -21,6 +21,7 @@ REVIEW_SKILL_PATH = REPO_ROOT / "skills" / "test-plan-review" / "SKILL.md"
 SCORE_SKILL_PATH = REPO_ROOT / "skills" / "test-plan-score" / "SKILL.md"
 SCORE_PROMPT_PATH = REPO_ROOT / "skills" / "test-plan-review" / "prompts" / "score-agent.md"
 REVISE_PROMPT_PATH = REPO_ROOT / "skills" / "test-plan-review" / "prompts" / "revise-agent.md"
+REVIEW_PROMPT_PATH = REPO_ROOT / "skills" / "test-plan-review" / "prompts" / "review-agent.md"
 HUMAN_REVIEW_GUIDE_PATH = REPO_ROOT / "docs" / "human-review-guide.md"
 CALIBRATION_GUIDANCE_PATH = (
     REPO_ROOT / "skills" / "test-plan-review" / "calibration" / "core" / "03-amd-mi350p-model-serving.md"
@@ -262,6 +263,68 @@ class TestCreateCasesRegenerationConfirmationContract:
 
         assert '**If `mode = "create"`**' in step
         assert "Never prompt. Continue to Step 3 with `REGENERATION_MODE=false`" in step
+
+
+class TestReviewRevisionLoopContract:
+    @staticmethod
+    def _loop_step(start: str, end: str | None = None) -> str:
+        loop = (
+            REVIEW_SKILL_PATH.read_text().split("#### Revision Loop", maxsplit=1)[1].split("### Step 5:", maxsplit=1)[0]
+        )
+        step = loop.split(start, maxsplit=1)[1]
+        if end is not None:
+            step = step.split(end, maxsplit=1)[0]
+        return " ".join(step.split())
+
+    def test_cycle_cap_limits_revise_launches_not_rescoring(self):
+        decision = self._loop_step("**4a.", "**4b.")
+        plan_check = self._loop_step("**4c.", "**4d.")
+
+        assert "Continue only if `reassess_cycle < 2`" in decision
+        assert "reassess_cycle >= 2" not in plan_check
+        assert "max cycles" not in plan_check
+        assert "continue to 4d — on every cycle, including the last" in plan_check
+
+    def test_noop_revision_is_detected_from_the_plan_not_the_flag(self):
+        launch = self._loop_step("**4b.", "**4c.")
+        plan_check = self._loop_step("**4c.", "**4d.")
+
+        assert "Increment `reassess_cycle`" in launch
+        assert launch.index("plan_sum_before=$(cksum < <feature_dir>/TestPlan.md)") < launch.index("revise-agent.md")
+        assert "plan_sum_after=$(cksum < <feature_dir>/TestPlan.md)" in plan_check
+        assert "If `plan_sum_after` equals `plan_sum_before`, stop" in plan_check
+        assert "frontmatter.py set <feature_dir>/TestPlanReview.md auto_revised=true" in plan_check
+        assert "If `auto_revised` is `false`, stop" not in plan_check
+
+    def test_recheck_returns_to_the_capped_decision(self):
+        recheck = self._loop_step("**4h.")
+
+        assert "return to 4a on `REVISE` (4a enforces the cycle cap)" in recheck
+        assert "if cycles remain" not in recheck
+
+    def test_cycle_number_is_passed_to_both_agents(self):
+        instructions = REVIEW_SKILL_PATH.read_text()
+
+        assert "- `{CYCLE}` = `0` on the first pass; `reassess_cycle` on Step 4f re-reviews" in instructions
+        assert "- `{CYCLE}` = `reassess_cycle` (`1` or `2`)" in self._loop_step("**4b.", "**4c.")
+        assert "`{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`" in self._loop_step("**4f.", "**4g.")
+
+    def test_revise_agent_numbers_its_cycle_and_never_clears_auto_revised(self):
+        revise = REVISE_PROMPT_PATH.read_text()
+
+        assert "Revision cycle: {CYCLE}" in revise
+        assert "### Cycle {CYCLE} Revision" in revise
+        assert "{N}" not in revise
+        assert "auto_revised=false" not in revise
+        assert "auto_revised=true" in revise
+        assert "never set it to `false`" in revise
+
+    def test_reassessment_records_the_cycle_without_restating_revisions(self):
+        review = REVIEW_PROMPT_PATH.read_text()
+
+        assert "Revision cycle: {CYCLE}" in review
+        assert "### Re-assessment after Cycle {CYCLE}" in review
+        assert "do not summarize or repeat any `### Cycle N Revision` section" in " ".join(review.split())
 
 
 class TestGeneratedPlanEvidenceContracts:

@@ -5,6 +5,7 @@ You are a test plan review agent. Write a review file with rubric feedback and s
 Feature directory: {FEATURE_DIR}
 Assessment result (inline): {ASSESSMENT_TEXT}
 First pass: {FIRST_PASS}
+Revision cycle: {CYCLE}
 
 ## Step 1: Read Inputs
 
@@ -50,7 +51,16 @@ Write `{FEATURE_DIR}/TestPlanReview.md` with this body structure:
 
 ## Revision History
 
-{What changed, or "Initial assessment" on first pass}
+{First pass: "Initial assessment". Re-assessment: see below}
+```
+
+On a re-assessment ({FIRST_PASS}=false), write only this under `## Revision History`; do not
+summarize or repeat any `### Cycle N Revision` section — the orchestrator restores the earlier
+history ahead of it:
+
+```markdown
+### Re-assessment after Cycle {CYCLE}
+- Rubric Scores above re-score TestPlan.md as revised in Cycle {CYCLE}.
 ```
 
 ## Step 4: Determine Verdict

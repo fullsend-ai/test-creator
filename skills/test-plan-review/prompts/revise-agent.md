@@ -9,6 +9,7 @@ Review file: {FEATURE_DIR}/TestPlanReview.md
 Test plan: {FEATURE_DIR}/TestPlan.md
 Strategy file path: {STRATEGY_FILE_PATH}
 Additional documents (precomputed, inline JSON): {ADDITIONAL_DOCS_CONTENT}
+Revision cycle: {CYCLE}
 
 ## Step 1: Read Context
 
@@ -55,18 +56,19 @@ If you made one or more actual edits to `TestPlan.md`, set `auto_revised=true`:
 (cd -P "{CLAUDE_SKILL_DIR}/../.." && uv run python scripts/frontmatter.py set "{FEATURE_DIR}/TestPlanReview.md" auto_revised=true)
 ```
 
-If you could not make any safe edits (for example, source material is missing), set `auto_revised=false`:
-
-```bash
-(cd -P "{CLAUDE_SKILL_DIR}/../.." && uv run python scripts/frontmatter.py set "{FEATURE_DIR}/TestPlanReview.md" auto_revised=false)
-```
+If you could not make any safe edits (for example, source material is missing), leave
+`auto_revised` unchanged. It is cumulative across cycles — an earlier cycle may already have edited
+the plan — so never set it to `false`. The orchestrator detects a cycle with no edits by comparing
+`TestPlan.md` before and after this agent runs.
 
 ## Step 5: Update Revision History
 
-Add what changed and why to the review file's `## Revision History` section. Format:
+Append what changed and why to the end of the review file's `## Revision History` section, keeping
+the existing entries. Add exactly one section for this cycle, numbered with the revision cycle given
+above ({CYCLE}); never re-add or renumber an earlier cycle's section. Format:
 
 ```markdown
-### Cycle {N} Revision
+### Cycle {CYCLE} Revision
 - **Specificity**: {what was changed, or "N/A — scored 2"}
 - **Grounding**: {what was changed}
 - **Scope Fidelity**: {what was changed}
@@ -74,9 +76,9 @@ Add what changed and why to the review file's `## Revision History` section. For
 - **Consistency**: {what was changed}
 ```
 
-Use exactly this format — the `### Cycle {N} Revision` heading plus per-criterion bullets. Do not
+Use exactly this format — the `### Cycle {CYCLE} Revision` heading plus per-criterion bullets. Do not
 add any other standalone bold line (e.g. a bold intro sentence or a bold "TBDs retained" summary)
 before or after the bullet list; bold text belongs only as the inline criterion label at the start
 of a bullet.
 
-Do not return a summary. Your work is complete when the test plan has been processed and `auto_revised` accurately reflects whether changes were made.
+Do not return a summary. Your work is complete when the test plan has been processed, `auto_revised` is `true` if you edited it, and this cycle's Revision History section is written.
