@@ -4,7 +4,7 @@ description: Generate individual test case files from an existing test plan. Use
 argument-hint: "[FEATURE_SOURCE] [--output-dir PATH]"
 user-invocable: true
 model: claude-opus-4-6
-allowedTools: Read, Write, Edit, Bash, AskUserQuestion
+allowed-tools: Read, Write, Edit, Bash, AskUserQuestion
 ---
 
 # Test Case Generator

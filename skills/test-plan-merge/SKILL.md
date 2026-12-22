@@ -4,7 +4,7 @@ description: Intelligently merge new analyzer findings into an existing test pla
 user-invocable: false
 context: fork
 model: claude-sonnet-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Write
 ---

@@ -4,7 +4,7 @@ description: Assess PR review comments on a published test plan, let the user de
 argument-hint: <PR_URL>
 user-invocable: true
 model: claude-sonnet-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Edit
   - Bash

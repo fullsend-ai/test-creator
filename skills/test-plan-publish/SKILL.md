@@ -4,7 +4,7 @@ description: Publish test plan artifacts to GitHub — creates a branch, commits
 argument-hint: "[FEATURE_SOURCE] [--repo owner/repo] [--reviewers user1,user2]"
 user-invocable: true
 model: claude-sonnet-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Bash
   - AskUserQuestion

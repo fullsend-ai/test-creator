@@ -4,7 +4,7 @@ description: Generate one complete test file with all functions for assigned tes
 user-invocable: false
 context: fork
 model: claude-opus-4-6
-allowedTools:
+allowed-tools:
   - Read
   - Bash
   - Skill
@@ -23,7 +23,7 @@ Generate a complete test file for test cases assigned to one file from the file_
 4. Returns tiny confirmation JSON
 5. Parent reads files and writes to target repositories
 
-Write tool is intentionally excluded from allowedTools. Uses `context: fork` for clean return.
+Write tool is intentionally excluded from allowed-tools. Uses `context: fork` for clean return.
 
 ## Inputs (from Skill args / `$ARGUMENTS`)
 
