@@ -224,6 +224,46 @@ class TestCreateSkillLabelStampingContract:
             assert marker in label_section
 
 
+class TestCreateCasesRegenerationConfirmationContract:
+    @staticmethod
+    def _regeneration_step() -> str:
+        instructions = CREATE_CASES_SKILL_PATH.read_text()
+        step = instructions.split("### Step 2.5: Detect Regeneration Mode", maxsplit=1)[1].split(
+            "### Step 3:", maxsplit=1
+        )[0]
+        return " ".join(step.split())
+
+    def test_decision_comes_from_the_check_output_not_the_environment(self):
+        step = self._regeneration_step()
+
+        assert "scripts/tc_regeneration.py check" in step
+        assert "`next`" in step
+        assert "Never inspect environment variables or run `check-interactive` yourself." in step
+
+    def test_proceed_or_missing_tool_regenerates_without_asking(self):
+        step = self._regeneration_step()
+
+        assert "If `next` is `proceed`, or the AskUserQuestion tool is not available (headless), do NOT ask." in step
+        assert "Regenerate by default and go to step d." in step
+
+    def test_interactive_confirmation_must_use_the_tool_not_prose(self):
+        step = self._regeneration_step()
+
+        assert "If `next` is `prompt_user`, you MUST call the AskUserQuestion tool." in step
+        assert "Never ask in prose and end your turn" in step
+
+    def test_regeneration_continues_with_regeneration_mode_true(self):
+        step = self._regeneration_step()
+
+        assert "or regenerating by default: Continue to Step 3 with `REGENERATION_MODE=true`" in step
+
+    def test_create_mode_never_prompts(self):
+        step = self._regeneration_step()
+
+        assert '**If `mode = "create"`**' in step
+        assert "Never prompt. Continue to Step 3 with `REGENERATION_MODE=false`" in step
+
+
 class TestGeneratedPlanEvidenceContracts:
     @pytest.mark.parametrize("section", _SCOPE_BEARING_SECTIONS)
     def test_scope_bearing_template_sections_require_an_objective_marker(self, section):

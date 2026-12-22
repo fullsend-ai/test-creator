@@ -718,9 +718,10 @@ def check_interactive() -> dict:
         reason: str — which env var triggered non-interactive mode
     """
     ci = os.environ.get("CI", "")
-    non_interactive = os.environ.get("CLAUDE_NON_INTERACTIVE", "")
+    non_interactive = os.environ.get("CLAUDE_NON_INTERACTIVE", "").strip()
 
-    if non_interactive:
+    # An explicit "false" disables the CLAUDE_NON_INTERACTIVE opt-in; CI is still honored.
+    if non_interactive and non_interactive.lower() != "false":
         return {"interactive": False, "reason": "CLAUDE_NON_INTERACTIVE is set"}
     if ci:
         return {"interactive": False, "reason": "CI is set"}

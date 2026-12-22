@@ -1338,8 +1338,19 @@ class TestCheckInteractive:
             ({"CLAUDE_NON_INTERACTIVE": "true"}, False, "CLAUDE_NON_INTERACTIVE"),
             ({"CI": "true"}, False, "CI"),
             ({"CLAUDE_NON_INTERACTIVE": "1", "CI": "true"}, False, "CLAUDE_NON_INTERACTIVE"),
+            ({"CLAUDE_NON_INTERACTIVE": "false"}, True, "no CI"),
+            ({"CLAUDE_NON_INTERACTIVE": "FALSE"}, True, "no CI"),
+            ({"CLAUDE_NON_INTERACTIVE": "false", "CI": "true"}, False, "CI is set"),
         ],
-        ids=["interactive", "non-interactive-explicit", "non-interactive-ci", "explicit-takes-precedence"],
+        ids=[
+            "interactive",
+            "non-interactive-explicit",
+            "non-interactive-ci",
+            "explicit-takes-precedence",
+            "explicit-false-is-interactive",
+            "explicit-false-case-insensitive",
+            "explicit-false-still-honors-ci",
+        ],
     )
     def test_check_interactive(self, monkeypatch, env_vars, expected_interactive, expected_reason_contains):
         monkeypatch.delenv("CI", raising=False)

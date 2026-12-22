@@ -6,7 +6,9 @@ Detects existing test cases and prepares for regeneration workflow.
 Usage:
     # Check if regeneration is needed
     uv run python scripts/tc_regeneration.py check <feature_dir>
-    # Outputs JSON: {"mode": "create|regenerate", "existing_count": N, "files": [...]}
+    # Outputs JSON: {"mode": "create|regenerate", "existing_count": N, "files": [...],
+    #                "next": "proceed|prompt_user"}
+    # `next` is "prompt_user" only in regenerate mode in an interactive session.
     # Exit code: 0 always (informational only)
 
 Examples:
@@ -18,28 +20,31 @@ import json
 import sys
 from pathlib import Path
 
+from scripts.validate import check_interactive
+
+
+def decide_regeneration_next(mode: str, *, interactive: bool) -> str:
+    """Return the Step 2.5 action: prompt the user, or proceed without asking."""
+    if mode == "regenerate" and interactive:
+        return "prompt_user"
+    return "proceed"
+
 
 def cmd_check(args):
     """Check if test cases exist and return regeneration metadata."""
     feature_dir = Path(args.feature_dir)
     test_cases_dir = feature_dir / "test_cases"
 
-    # Check if test_cases directory exists
-    if not test_cases_dir.exists():
-        result = {"mode": "create", "existing_count": 0, "files": []}
-        print(json.dumps(result, indent=2))
-        return 0
+    # Find existing TC files (none when the directory is missing)
+    tc_files = sorted(test_cases_dir.glob("TC-*.md")) if test_cases_dir.exists() else []
+    mode = "regenerate" if tc_files else "create"
 
-    # Find existing TC files
-    tc_files = sorted(test_cases_dir.glob("TC-*.md"))
-
-    if not tc_files:
-        result = {"mode": "create", "existing_count": 0, "files": []}
-        print(json.dumps(result, indent=2))
-        return 0
-
-    # Regeneration mode - return file list
-    result = {"mode": "regenerate", "existing_count": len(tc_files), "files": [str(f) for f in tc_files]}
+    result = {
+        "mode": mode,
+        "existing_count": len(tc_files),
+        "files": [str(f) for f in tc_files],
+        "next": decide_regeneration_next(mode, interactive=check_interactive()["interactive"]),
+    }
     print(json.dumps(result, indent=2))
     return 0
 

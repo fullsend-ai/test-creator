@@ -184,10 +184,15 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
 
 1. **Check for existing test cases**:
    ```bash
-   regen_check=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/tc_regeneration.py check "$feature_dir")
+   regen_check=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/tc_regeneration.py check "$feature_dir") || exit 1
+   printf '%s\n' "$regen_check"
    mode=$(printf '%s\n' "$regen_check" | jq -r '.mode')
    existing_count=$(printf '%s\n' "$regen_check" | jq -r '.existing_count')
    ```
+
+   On success this prints
+   `{"mode": "create"|"regenerate", "existing_count": N, "files": [...],
+   "next": "proceed"|"prompt_user"}`. If the command fails, STOP with a clear error (do not guess).
 
 2. **If `mode = "regenerate"`** (existing test cases found):
 
@@ -198,7 +203,14 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
       done
       ```
 
-   b. **Ask for confirmation** via AskUserQuestion:
+   b. **Decide whether to ask** from the `next` field printed in step 1. Never inspect
+      environment variables or run `check-interactive` yourself.
+
+      If `next` is `proceed`, or the AskUserQuestion tool is not available (headless), do NOT ask.
+      Regenerate by default and go to step d.
+
+   c. If `next` is `prompt_user`, you MUST call the AskUserQuestion tool. Never ask in prose and
+      end your turn:
       > **Regeneration Mode**
       >
       > Found <existing_count> existing test cases in `test_cases/`.
@@ -208,12 +220,12 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
       >
       > Proceed with regeneration? [yes/no]
 
-   c. If **no**: Exit without changes
+      If **no**: Exit without changes (existing test cases stay untouched)
 
-   d. If **yes**: Continue to Step 3 with `REGENERATION_MODE=true`
+   d. If **yes**, or regenerating by default: Continue to Step 3 with `REGENERATION_MODE=true`
 
 3. **If `mode = "create"`** (no existing test cases):
-   - Continue to Step 3 with `REGENERATION_MODE=false`
+   - Never prompt. Continue to Step 3 with `REGENERATION_MODE=false`
 
 ### Step 3: Design and Generate Test Cases
 
