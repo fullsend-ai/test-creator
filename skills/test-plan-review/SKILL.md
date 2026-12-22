@@ -244,7 +244,8 @@ The review agent writes rubric scores, feedback, and validated frontmatter to
 Reapply Scope Fidelity/Specificity caps and the Actionability correction deterministically.
 `enforce_citation_gate.py` always exits 0 and reports JSON: blocking evidence caps Actionability
 above 1 to 1/2; valid evidence with no blocking gaps raises 0/1 to 2/2. `actionability_capped` /
-`actionability_raised` is true only if that correction changes the score.
+`actionability_raised` is true only if that correction changes the score. A failed `ac_citations`,
+`ac_coverage`, or `scope_coverage` gate caps a Ready verdict to Revise (`verdict_capped_by_gates`).
 
 ```bash
 repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)

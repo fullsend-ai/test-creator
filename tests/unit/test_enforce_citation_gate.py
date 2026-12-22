@@ -20,6 +20,7 @@ from scripts.enforce_citation_gate import (
 )
 from scripts.filter_for_revision import filter_for_revision
 from scripts.utils.frontmatter_utils import read_frontmatter, write_frontmatter_with_body
+from scripts.utils.schemas import compute_verdict_and_pass
 from scripts.validate_quality_evidence import validate_actionability
 from tests.consts.validation_constants import (
     ACTIONABILITY_ADVISORY_RESULT,
@@ -249,8 +250,15 @@ class TestCapScopeFidelity:
         assert result["overridden"] is True
         assert result["scores"]["scope_fidelity"] == 1
         assert result["score"] == 9
-        assert result["verdict"] == "Ready"
+        assert result["verdict"] == "Revise"  # a failed ac_citations gate blocks Ready
         assert result["pass"] is True
+
+    def test_scope_check_failure_alone_does_not_block_ready(self):
+        result = _cap_scope_fidelity(ALL_TWOS, VALID_CITATIONS, VALID_COVERAGE, INVALID_SCOPE_CHECK)
+
+        assert result["scores"]["scope_fidelity"] == 1
+        assert result["score"] == 9
+        assert result["verdict"] == "Ready"
 
     def test_override_when_coverage_invalid(self):
         result = _cap_scope_fidelity(ALL_TWOS, VALID_CITATIONS, INVALID_COVERAGE, VALID_SCOPE_CHECK)
@@ -552,7 +560,8 @@ class TestApplyScoreCaps:
         assert result["actionability_capped"] is False
         assert result["scores"] == {**ALL_TWOS, "scope_fidelity": 1}
         assert result["score"] == 9
-        assert result["verdict"] == "Ready"
+        assert result["verdict"] == "Revise"
+        assert result["verdict_capped_by_gates"] is True
 
     def test_omitting_required_quality_evidence_raises(self):
         with pytest.raises(TypeError, match="scope_coverage_result"):
@@ -610,6 +619,74 @@ class TestApplyScoreCaps:
         assert result["verdict"] == "Rework"
         assert result["pass"] is False
 
+    @pytest.mark.parametrize(
+        "ac_citations_result, ac_coverage_result, scope_coverage_result",
+        (
+            pytest.param(INVALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_COVERAGE, id="ac-citations"),
+            pytest.param(VALID_CITATIONS, INVALID_COVERAGE, VALID_SCOPE_COVERAGE, id="ac-coverage"),
+            pytest.param(VALID_CITATIONS, VALID_COVERAGE, INVALID_SCOPE_COVERAGE, id="scope-coverage"),
+            pytest.param(INVALID_CITATIONS, INVALID_COVERAGE, INVALID_SCOPE_COVERAGE, id="all-gates"),
+        ),
+    )
+    def test_failed_gate_caps_ready_verdict_to_revise(
+        self, ac_citations_result, ac_coverage_result, scope_coverage_result
+    ):
+        # Total 8, Actionability 2, no zeros: Ready by the scores alone, and Scope Fidelity is
+        # already 1, so no score cap fires — only the gates-block-Ready rule can lower the verdict.
+        scores = {**ALL_TWOS, "scope_fidelity": 1, "grounding": 1}
+
+        result = _apply_score_caps(
+            scores,
+            ac_citations_result,
+            ac_coverage_result,
+            VALID_SCOPE_CHECK,
+            VALID_BOILERPLATE,
+            scope_coverage_result=scope_coverage_result,
+        )
+
+        assert result == {
+            "overridden": True,
+            "scores": scores,
+            "score": 8,
+            "pass": True,
+            "verdict": "Revise",
+            "scope_fidelity_capped": False,
+            "actionability_capped": False,
+            "actionability_raised": False,
+            "specificity_capped": False,
+            "verdict_capped_by_gates": True,
+        }
+
+    def test_same_scores_with_all_gates_valid_stay_ready(self):
+        scores = {**ALL_TWOS, "scope_fidelity": 1, "grounding": 1}
+
+        result = _apply_score_caps(scores, VALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_CHECK, VALID_BOILERPLATE)
+
+        assert result == {"overridden": False, "scores": scores}
+        assert compute_verdict_and_pass(scores) == ("Ready", 8, True)
+
+    @pytest.mark.parametrize(
+        "scores",
+        (
+            pytest.param(
+                {**ALL_TWOS, "specificity": 1, "grounding": 1, "scope_fidelity": 1, "consistency": 1}, id="total-6"
+            ),
+            pytest.param({**ALL_TWOS, "grounding": 0, "scope_fidelity": 1}, id="zero-criterion"),
+        ),
+    )
+    def test_failed_gates_leave_rework_unchanged(self, scores):
+        result = _apply_score_caps(
+            scores,
+            INVALID_CITATIONS,
+            INVALID_COVERAGE,
+            VALID_SCOPE_CHECK,
+            VALID_BOILERPLATE,
+            scope_coverage_result=INVALID_SCOPE_COVERAGE,
+        )
+
+        assert result == {"overridden": False, "scores": scores}
+        assert compute_verdict_and_pass(scores, gates_failed=True)[0] == "Rework"
+
 
 class TestEnforceCitationGate:
     def test_omitting_required_quality_evidence_raises(self, tmp_path):
@@ -638,8 +715,9 @@ class TestEnforceCitationGate:
         assert result["overridden"] is True
         assert result["scores"]["scope_fidelity"] == 1
         assert result["score"] == 9
-        assert result["verdict"] == "Ready"  # 9 >= 8 and no criterion is 0
+        assert result["verdict"] == "Revise"  # 9 >= 8, but the failed ac_citations gate blocks Ready
         assert result["pass"] is True
+        assert result["verdict_capped_by_gates"] is True
 
         data, _ = read_frontmatter(review)
         assert data["scores"]["scope_fidelity"] == 1
@@ -1002,16 +1080,71 @@ class TestEnforceCitationGate:
         assert result["pass"] is False
 
     def test_already_capped_scope_fidelity_is_left_alone(self, tmp_path):
+        scores = {**ALL_TWOS, "scope_fidelity": 1, "actionability": 1}
+        review = _write_review(tmp_path / "TestPlanReview.md", scores, score=8, verdict="Revise", passed=True)
+
+        result = _enforce_citation_gate(
+            str(tmp_path),
+            INVALID_CITATIONS,
+            VALID_COVERAGE,
+            VALID_SCOPE_CHECK,
+            VALID_BOILERPLATE,
+            actionability_result=INVALID_ACTIONABILITY,
+        )
+
+        assert result == {"overridden": False}
+        data, _ = read_frontmatter(review)
+        assert data["score"] == 8  # untouched
+        assert data["verdict"] == "Revise"
+        assert "verdict_capped_by_gates" not in data
+
+    def test_failed_gate_caps_persisted_ready_verdict_without_changing_scores(self, tmp_path):
+        # The issue's case: Scope Fidelity is already 1, so no score cap fires, and the total
+        # still qualifies for Ready even though the citation gate failed.
         scores = {**ALL_TWOS, "scope_fidelity": 1}
-        review = _write_review(tmp_path / "TestPlanReview.md", scores, score=9, verdict="Ready", passed=True)
+        layout = REVIEW_RUBRIC_SCORES_LAYOUT.replace("| Scope Fidelity | 2/2 |", "| Scope Fidelity | 1/2 |").replace(
+            "Total: 10/10 — Verdict: Ready", "Total: 9/10 — Verdict: Ready"
+        )
+        review = _write_review(tmp_path / "TestPlanReview.md", scores, score=9, verdict="Ready", body=layout)
 
         result = _enforce_citation_gate(
             str(tmp_path), INVALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_CHECK, VALID_BOILERPLATE
         )
 
-        assert result == {"overridden": False}
-        data, _ = read_frontmatter(review)
-        assert data["score"] == 9  # untouched
+        assert result["overridden"] is True
+        assert result["verdict"] == "Revise"
+        assert result["verdict_capped_by_gates"] is True
+        assert result["scope_fidelity_capped"] is False
+        data, body = read_frontmatter(review)
+        assert data["scores"] == scores
+        assert data["score"] == 9
+        assert data["verdict"] == "Revise"
+        assert data["pass"] is True
+        assert data["verdict_capped_by_gates"] is True
+        assert "Total: 9/10 — Verdict: Revise" in body
+        assert "Verdict: Ready" not in body
+        assert "the verdict was capped to Revise because these deterministic gates failed: ac_citations." in body
+        assert "Scope Fidelity was capped" not in body
+        assert "Line 79: 1. Verify login" in body  # the failing objectives are still listed
+        assert filter_for_revision(str(tmp_path)) == "REVISE"
+
+        # A second run against the capped review is a no-op.
+        before_second_run = Path(review).read_text()
+        second = _enforce_citation_gate(
+            str(tmp_path), INVALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_CHECK, VALID_BOILERPLATE
+        )
+
+        assert second == {"overridden": False}
+        assert Path(review).read_text() == before_second_run
+
+    def test_scope_fidelity_cap_and_gate_cap_share_one_note(self, tmp_path):
+        review = _write_review(tmp_path / "TestPlanReview.md", ALL_TWOS, score=10, verdict="Ready")
+
+        _enforce_citation_gate(str(tmp_path), INVALID_CITATIONS, VALID_COVERAGE, VALID_SCOPE_CHECK, VALID_BOILERPLATE)
+
+        _, body = read_frontmatter(review)
+        assert body.count("Line 79: 1. Verify login") == 1
+        assert body.index("deterministic gates failed: ac_citations.") < body.index("Scope Fidelity was capped")
 
     def test_missing_review_file_returns_none(self, tmp_path):
         result = _enforce_citation_gate(
@@ -1100,10 +1233,10 @@ class TestEnforceCitationGateSyncsReviewBody:
         data, body = read_frontmatter(review)
         assert data["score"] == 9
         assert data["scores"]["scope_fidelity"] == 1
-        assert data["verdict"] == "Ready"
+        assert data["verdict"] == "Revise"
         assert "| Scope Fidelity | 1/2 |" in body
         assert "| Specificity | 2/2 |" in body  # uncapped rows untouched
-        assert "Total: 9/10 — Verdict: Ready" in body
+        assert "Total: 9/10 — Verdict: Revise" in body
         assert "10/10" not in body
         # The note is present even though the layouts have no feedback heading, and sits after the
         # score section rather than after the Revision History.
@@ -1194,7 +1327,7 @@ class TestEnforceCitationGateSyncsReviewBody:
         assert "| Scope Fidelity | **1** |" in body  # bare bold cell keeps its formatting
         assert "| Specificity | 2 |" in body
         assert "| **Total** | **9** |" in body
-        assert "The plan scores 9/10 and the verdict is **Ready**." in body
+        assert "The plan scores 9/10 and the verdict is **Revise**." in body
         # unrelated figures and eligibility wording are preserved
         assert "requires a 10/10 success rate" in body
         assert "must be 2 to qualify as Ready" in body
@@ -1257,7 +1390,7 @@ class TestEnforceCitationGateSyncsReviewBody:
         _, body = read_frontmatter(review)
         assert body.count("## Section-by-Section Feedback") == 1
         assert body.index("## Section-by-Section Feedback") < body.index("Scope Fidelity was capped")
-        assert "Total: 9/10 — Verdict: Ready" in body
+        assert "Total: 9/10 — Verdict: Revise" in body
 
     @pytest.mark.parametrize("layout", LAYOUT_PARAMS)
     def test_no_cap_leaves_body_byte_identical(self, tmp_path, layout):
@@ -1614,8 +1747,9 @@ class TestEnforceCitationGateCLI:
         assert output["status"] == "overridden"
         assert output["scores"]["scope_fidelity"] == 1
         assert output["score"] == 9
-        assert output["verdict"] == "Ready"
+        assert output["verdict"] == "Revise"
         assert output["pass"] is True
+        assert output["verdict_capped_by_gates"] is True
         # The gate lowered a 2 to 1, so the persisted review now warrants revision.
         assert output["next"] == "revise"
 

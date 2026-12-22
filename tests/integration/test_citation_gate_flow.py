@@ -9,7 +9,7 @@ enforce_citation_gate computes the right numbers in isolation.
 
 from scripts.enforce_citation_gate import enforce_citation_gate
 from scripts.filter_for_revision import filter_for_revision
-from scripts.utils.frontmatter_utils import write_frontmatter_with_body
+from scripts.utils.frontmatter_utils import read_frontmatter, write_frontmatter_with_body
 from tests.consts.validation_constants import (
     VALID_ACTIONABILITY,
     VALID_BOILERPLATE,
@@ -70,6 +70,27 @@ class TestCitationGateToRevisionFlow:
             actionability_result=VALID_ACTIONABILITY,
         )
 
+        assert filter_for_revision(str(tmp_path)) == "REVISE"
+
+    def test_ready_verdict_with_failed_gate_is_capped_and_revises(self, tmp_path):
+        # Scope Fidelity already 1, total 9: Ready by the scores alone, so publication would follow
+        # unless the failed citation gate lowers the verdict.
+        scores = {"specificity": 2, "grounding": 2, "scope_fidelity": 1, "actionability": 2, "consistency": 2}
+        review = _write_review(tmp_path / "TestPlanReview.md", scores, score=9, verdict="Ready", passed=True)
+
+        enforce_citation_gate(
+            str(tmp_path),
+            INVALID_CITATIONS,
+            VALID_COVERAGE,
+            VALID_SCOPE_CHECK,
+            VALID_BOILERPLATE,
+            scope_coverage_result=VALID_SCOPE_COVERAGE,
+            actionability_result=VALID_ACTIONABILITY,
+        )
+
+        data, _ = read_frontmatter(review)
+        assert data["verdict"] == "Revise"
+        assert data["verdict_capped_by_gates"] is True
         assert filter_for_revision(str(tmp_path)) == "REVISE"
 
     def test_genuinely_perfect_score_with_valid_citations_still_skips(self, tmp_path):

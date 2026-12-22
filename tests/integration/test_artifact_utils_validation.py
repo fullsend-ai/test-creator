@@ -49,6 +49,19 @@ class TestReviewSchemaValidation(unittest.TestCase):
             errors,
         )
 
+    def test_gate_capped_revise_verdict_passes_validation(self):
+        data = _valid_review_data()
+        data["verdict"] = "Revise"
+        data["verdict_capped_by_gates"] = True
+        errors = validate(data, "test-plan-review")
+        self.assertEqual(errors, [])
+
+    def test_revise_verdict_for_ready_scores_without_gate_flag_fails(self):
+        data = _valid_review_data()
+        data["verdict"] = "Revise"
+        errors = validate(data, "test-plan-review")
+        self.assertIn("verdict: expected 'Ready' from scores.*, got 'Revise'", errors)
+
     def test_before_score_and_before_scores_must_be_paired(self):
         data = _valid_review_data()
         data["before_score"] = 7

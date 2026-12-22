@@ -98,8 +98,9 @@ class TestCapScopeFidelityVerdict:
         else:
             assert output["scores"]["scope_fidelity"] == 1
             assert output["score"] == 9
-            assert output["verdict"] == "Ready"
+            assert output["verdict"] == "Revise"
             assert output["pass"] is True
+            assert output["verdict_capped_by_gates"] is True
 
     def test_overridden_when_scope_check_invalid(self, capsys):
         output = _run(
