@@ -184,10 +184,15 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
 
 1. **Check for existing test cases**:
    ```bash
-   regen_check=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/tc_regeneration.py check "$feature_dir")
+   regen_check=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/tc_regeneration.py check "$feature_dir") || exit 1
+   printf '%s\n' "$regen_check"
    mode=$(printf '%s\n' "$regen_check" | jq -r '.mode')
    existing_count=$(printf '%s\n' "$regen_check" | jq -r '.existing_count')
    ```
+
+   On success this prints
+   `{"mode": "create"|"regenerate", "existing_count": N, "files": [...],
+   "next": "proceed"|"prompt_user"}`. If the command fails, STOP with a clear error (do not guess).
 
 2. **If `mode = "regenerate"`** (existing test cases found):
 
@@ -198,30 +203,14 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
       done
       ```
 
-   b. **Non-interactive check**:
-      ```bash
-      # The helper prints JSON and exits 0 when `interactive` is false, 1 when it is true.
-      # The JSON is printed only if it is valid and its boolean agrees with the exit status.
-      skill_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P) || exit 2
-      status=0
-      result=$(cd "$skill_root" || exit 2; uv run python scripts/validate.py check-interactive) || status=$?
-      validate='import json,sys; d=json.loads(sys.stdin.read()); s=int(sys.argv[1])'
-      validate+='; ok=s in (0,1) and isinstance(d,dict) and isinstance(d.get("interactive"),bool)'
-      validate+=' and d["interactive"]==(s==1)'
-      validate+='; print(json.dumps(d)) if ok else sys.exit(1)'
-      if ! printf '%s' "$result" | python3 -c "$validate" "$status" 2>/dev/null; then
-        echo "check-interactive: exit code $status with missing, malformed, or inconsistent JSON" >&2
-        exit 1
-      fi
-      ```
+   b. **Decide whether to ask** from the `next` field printed in step 1. Never inspect
+      environment variables or run `check-interactive` yourself.
 
-      Read the JSON printed above and branch on its `interactive` boolean. If the block exits
-      with an error, STOP with a clear error (do not guess).
+      If `next` is `proceed`, or the AskUserQuestion tool is not available (headless), do NOT ask.
+      Regenerate by default and go to step d.
 
-      If `interactive` is `false` (`CLAUDE_NON_INTERACTIVE` set and not `false`, or `CI` set) or the AskUserQuestion
-      tool is not available (headless), do NOT ask. Regenerate by default and go to step d.
-
-   c. **Otherwise** you MUST call the AskUserQuestion tool. Never ask in prose and end your turn:
+   c. If `next` is `prompt_user`, you MUST call the AskUserQuestion tool. Never ask in prose and
+      end your turn:
       > **Regeneration Mode**
       >
       > Found <existing_count> existing test cases in `test_cases/`.
@@ -231,12 +220,12 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
       >
       > Proceed with regeneration? [yes/no]
 
-      If **no**: Exit without changes
+      If **no**: Exit without changes (existing test cases stay untouched)
 
    d. If **yes**, or regenerating by default: Continue to Step 3 with `REGENERATION_MODE=true`
 
 3. **If `mode = "create"`** (no existing test cases):
-   - Continue to Step 3 with `REGENERATION_MODE=false`
+   - Never prompt. Continue to Step 3 with `REGENERATION_MODE=false`
 
 ### Step 3: Design and Generate Test Cases
 
