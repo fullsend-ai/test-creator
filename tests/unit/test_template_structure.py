@@ -272,21 +272,10 @@ class TestCreateCasesRegenerationConfirmationContract:
         assert "REGENERATION_MODE=false" in create_branch
         assert "AskUserQuestion" not in create_branch
 
-    @pytest.mark.parametrize(
-        "env_vars, expected",
-        [
-            pytest.param({"CLAUDE_NON_INTERACTIVE": "true"}, False, id="claude-non-interactive"),
-            pytest.param({"CI": "true"}, False, id="ci"),
-            pytest.param({}, True, id="interactive"),
-        ],
-    )
-    def test_check_interactive_block_prints_json_under_strict_shell(self, env_vars, expected):
+    def _run_check_interactive_block(self, uv_stub, env_vars):
         blocks = re.findall(r"```bash\n(.*?)```", self._regeneration_step_text(), re.DOTALL)
         matching = [b for b in blocks if "check-interactive" in b]
         assert len(matching) == 1, "Step 2.5 must have exactly one check-interactive shell block"
-        block = matching[0]
-        # Run the real validate.py instead of `uv run python`, without syncing an environment.
-        uv_stub = f'uv() {{ shift 2; {shlex.quote(sys.executable)} "$@"; }}\n'
         env = {
             "PATH": os.environ.get("PATH", os.defpath),
             "CLAUDE_SKILL_DIR": str(CREATE_CASES_SKILL_PATH.parent),
@@ -294,15 +283,54 @@ class TestCreateCasesRegenerationConfirmationContract:
             **env_vars,
         }
 
-        result = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", f"{uv_stub}{block}"],
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", f"{uv_stub}{matching[0]}"],
             env=env,
             capture_output=True,
             text=True,
         )
 
+    @pytest.mark.parametrize(
+        "env_vars, expected",
+        [
+            pytest.param({"CLAUDE_NON_INTERACTIVE": "true"}, False, id="claude-non-interactive"),
+            pytest.param({"CI": "true"}, False, id="ci"),
+            pytest.param({}, True, id="interactive"),
+            pytest.param({"CLAUDE_NON_INTERACTIVE": "false"}, True, id="explicit-false-ci-unset"),
+            pytest.param({"CLAUDE_NON_INTERACTIVE": "false", "CI": "true"}, False, id="explicit-false-ci-set"),
+        ],
+    )
+    def test_check_interactive_block_prints_json_under_strict_shell(self, env_vars, expected):
+        # Run the real validate.py instead of `uv run python`, without syncing an environment.
+        uv_stub = f'uv() {{ shift 2; {shlex.quote(sys.executable)} "$@"; }}\n'
+
+        result = self._run_check_interactive_block(uv_stub, env_vars)
+
         assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         assert json.loads(result.stdout)["interactive"] is expected
+
+    @pytest.mark.parametrize(
+        "helper_output, helper_status",
+        [
+            pytest.param("", 0, id="missing-output"),
+            pytest.param("not json", 0, id="malformed-output"),
+            pytest.param('{"reason": "x"}', 0, id="no-interactive-key"),
+            pytest.param('{"interactive": "false"}', 0, id="non-boolean-interactive"),
+            pytest.param('["interactive"]', 1, id="non-object-json"),
+            pytest.param('{"interactive": true}', 0, id="true-with-status-0"),
+            pytest.param('{"interactive": false}', 1, id="false-with-status-1"),
+            pytest.param('{"interactive": false}', 2, id="unexpected-exit-code"),
+            pytest.param('{"interactive": true}', 127, id="unexpected-exit-code-with-valid-json"),
+        ],
+    )
+    def test_check_interactive_block_stops_on_invalid_helper_result(self, helper_output, helper_status):
+        uv_stub = f"uv() {{ printf '%s' {shlex.quote(helper_output)}; return {helper_status}; }}\n"
+
+        result = self._run_check_interactive_block(uv_stub, {})
+
+        assert result.returncode != 0
+        assert result.stdout == ""
+        assert "check-interactive" in result.stderr
 
 
 class TestGeneratedPlanEvidenceContracts:

@@ -200,23 +200,25 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
 
    b. **Non-interactive check**:
       ```bash
-      # The helper prints JSON and exits 1 for a valid interactive result (0 for non-interactive).
-      # Any other exit code, or exit 1 without the interactive JSON, is a failure.
+      # The helper prints JSON and exits 0 when `interactive` is false, 1 when it is true.
+      # The JSON is printed only if it is valid and its boolean agrees with the exit status.
       skill_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P) || exit 2
       status=0
       result=$(cd "$skill_root" || exit 2; uv run python scripts/validate.py check-interactive) || status=$?
-      printf '%s\n' "$result"
-      if [ "$status" -gt 1 ] || { [ "$status" -eq 1 ] && ! printf '%s' "$result" | grep -q '"interactive": true'; }; then
-        echo "check-interactive failed with exit code $status" >&2
-        exit "$status"
+      validate='import json,sys; d=json.loads(sys.stdin.read()); s=int(sys.argv[1])'
+      validate+='; ok=s in (0,1) and isinstance(d,dict) and isinstance(d.get("interactive"),bool)'
+      validate+=' and d["interactive"]==(s==1)'
+      validate+='; print(json.dumps(d)) if ok else sys.exit(1)'
+      if ! printf '%s' "$result" | python3 -c "$validate" "$status" 2>/dev/null; then
+        echo "check-interactive: exit code $status with missing, malformed, or inconsistent JSON" >&2
+        exit 1
       fi
       ```
 
-      Read the JSON printed above and branch on its `interactive` boolean. If the output is
-      missing, is not valid JSON, or has no boolean `interactive`, STOP with a clear error
-      (do not guess).
+      Read the JSON printed above and branch on its `interactive` boolean. If the block exits
+      with an error, STOP with a clear error (do not guess).
 
-      If `interactive` is `false` (`CLAUDE_NON_INTERACTIVE`/`CI` set) or the AskUserQuestion
+      If `interactive` is `false` (`CLAUDE_NON_INTERACTIVE` set and not `false`, or `CI` set) or the AskUserQuestion
       tool is not available (headless), do NOT ask. Regenerate by default and go to step d.
 
    c. **Otherwise** you MUST call the AskUserQuestion tool. Never ask in prose and end your turn:
