@@ -200,10 +200,21 @@ Prefer it for **TC-UI-*** (one `J-*`, `SCR-*`/`TU-*`/`DATA-*`, keep objectives).
 
    b. **Non-interactive check**:
       ```bash
-      # exits 1 when interactive; read the flag, not the exit code
-      interactive=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && \
-        uv run python scripts/validate.py check-interactive | jq -r '.interactive') || true
+      # The helper prints JSON and exits 1 for a valid interactive result (0 for non-interactive).
+      # Any other exit code, or exit 1 without the interactive JSON, is a failure.
+      skill_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P) || exit 2
+      status=0
+      result=$(cd "$skill_root" || exit 2; uv run python scripts/validate.py check-interactive) || status=$?
+      printf '%s\n' "$result"
+      if [ "$status" -gt 1 ] || { [ "$status" -eq 1 ] && ! printf '%s' "$result" | grep -q '"interactive": true'; }; then
+        echo "check-interactive failed with exit code $status" >&2
+        exit "$status"
+      fi
       ```
+
+      Read the JSON printed above and branch on its `interactive` boolean. If the output is
+      missing, is not valid JSON, or has no boolean `interactive`, STOP with a clear error
+      (do not guess).
 
       If `interactive` is `false` (`CLAUDE_NON_INTERACTIVE`/`CI` set) or the AskUserQuestion
       tool is not available (headless), do NOT ask. Regenerate by default and go to step d.

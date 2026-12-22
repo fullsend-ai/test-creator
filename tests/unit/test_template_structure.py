@@ -5,6 +5,7 @@ Ensures skills/test-plan-create/test-plan-template.md stays in sync with
 the deterministic validators that check LLM-generated output against it.
 """
 
+import json
 import os
 import re
 import shlex
@@ -274,12 +275,12 @@ class TestCreateCasesRegenerationConfirmationContract:
     @pytest.mark.parametrize(
         "env_vars, expected",
         [
-            pytest.param({"CLAUDE_NON_INTERACTIVE": "true"}, "false", id="claude-non-interactive"),
-            pytest.param({"CI": "true"}, "false", id="ci"),
-            pytest.param({}, "true", id="interactive"),
+            pytest.param({"CLAUDE_NON_INTERACTIVE": "true"}, False, id="claude-non-interactive"),
+            pytest.param({"CI": "true"}, False, id="ci"),
+            pytest.param({}, True, id="interactive"),
         ],
     )
-    def test_check_interactive_block_sets_flag_under_strict_shell(self, env_vars, expected):
+    def test_check_interactive_block_prints_json_under_strict_shell(self, env_vars, expected):
         blocks = re.findall(r"```bash\n(.*?)```", self._regeneration_step_text(), re.DOTALL)
         matching = [b for b in blocks if "check-interactive" in b]
         assert len(matching) == 1, "Step 2.5 must have exactly one check-interactive shell block"
@@ -294,14 +295,14 @@ class TestCreateCasesRegenerationConfirmationContract:
         }
 
         result = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", f'{uv_stub}{block}\nprintf "%s\\n" "$interactive"\n'],
+            ["bash", "-euo", "pipefail", "-c", f"{uv_stub}{block}"],
             env=env,
             capture_output=True,
             text=True,
         )
 
         assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-        assert result.stdout.strip() == expected
+        assert json.loads(result.stdout)["interactive"] is expected
 
 
 class TestGeneratedPlanEvidenceContracts:
