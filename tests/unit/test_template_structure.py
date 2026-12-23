@@ -6,6 +6,7 @@ the deterministic validators that check LLM-generated output against it.
 """
 
 import re
+import subprocess
 
 import pytest
 
@@ -276,6 +277,22 @@ class TestReviewRevisionLoopContract:
             step = step.split(end, maxsplit=1)[0]
         return " ".join(step.split())
 
+    @staticmethod
+    def _bash_snippet(start: str, end: str) -> str:
+        loop = REVIEW_SKILL_PATH.read_text().split("#### Revision Loop", maxsplit=1)[1]
+        step = loop.split(start, maxsplit=1)[1].split(end, maxsplit=1)[0]
+        return step.split("```bash\n", maxsplit=1)[1].split("```", maxsplit=1)[0]
+
+    @staticmethod
+    def _run_checksum_snippet(snippet: str, feature_dir) -> str:
+        result = subprocess.run(
+            ["bash", "-c", snippet.replace("<feature_dir>", str(feature_dir))],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+
     def test_cycle_cap_limits_revise_launches_not_rescoring(self):
         decision = self._loop_step("**4a.", "**4b.")
         plan_check = self._loop_step("**4c.", "**4d.")
@@ -285,17 +302,44 @@ class TestReviewRevisionLoopContract:
         assert "max cycles" not in plan_check
         assert "continue to 4d — on every cycle, including the last" in plan_check
 
+    @pytest.mark.parametrize(
+        ("plan_before", "plan_after", "expect_before_failed", "expect_after_failed", "expect_equal"),
+        [
+            pytest.param("alpha content\n", "alpha content\n", False, False, True, id="unchanged-content"),
+            pytest.param("alpha content\n", "bravo content\n", False, False, False, id="same-length-edit"),
+            pytest.param(None, "alpha content\n", True, False, None, id="missing-before-revision"),
+            pytest.param("alpha content\n", None, False, True, None, id="missing-after-revision"),
+        ],
+    )
+    def test_revision_checksum_snippets_detect_plan_changes(
+        self, tmp_path, plan_before, plan_after, expect_before_failed, expect_after_failed, expect_equal
+    ):
+        plan = tmp_path / "TestPlan.md"
+        if plan_before is not None:
+            plan.write_text(plan_before)
+        before = self._run_checksum_snippet(self._bash_snippet("**4b.", "**4c."), tmp_path)
+
+        if plan_after is None:
+            plan.unlink()
+        else:
+            plan.write_text(plan_after)
+        after = self._run_checksum_snippet(self._bash_snippet("**4c.", "**4d."), tmp_path)
+
+        assert before.startswith("plan_sum_before=")
+        assert after.startswith("plan_sum_after=")
+        before_value = before.split("=", 1)[1]
+        after_value = after.split("=", 1)[1]
+        assert (before_value == "READ_FAILED") is expect_before_failed
+        assert (after_value == "READ_FAILED") is expect_after_failed
+        if expect_equal is not None:
+            assert (before_value == after_value) is expect_equal
+
     def test_noop_revision_is_detected_from_the_plan_not_the_flag(self):
         launch = self._loop_step("**4b.", "**4c.")
         plan_check = self._loop_step("**4c.", "**4d.")
 
         assert "Increment `reassess_cycle`" in launch
-        assert launch.index("plan_sum_before=$(cksum < <feature_dir>/TestPlan.md)") < launch.index("revise-agent.md")
-        assert 'echo "plan_sum_before=${plan_sum_before}"' in launch
-        assert "plan_sum_before=READ_FAILED" in launch
-        assert "plan_sum_after=$(cksum < <feature_dir>/TestPlan.md)" in plan_check
-        assert 'echo "plan_sum_after=${plan_sum_after}"' in plan_check
-        assert "plan_sum_after=READ_FAILED" in plan_check
+        assert launch.index("plan_sum_before=$(cksum") < launch.index("revise-agent.md")
         assert "If both reads succeeded and `plan_sum_after` equals `plan_sum_before`, stop" in plan_check
         assert "re-score if `TestPlan.md` is readable" in plan_check
         assert "report that the final plan was not re-scored" in plan_check

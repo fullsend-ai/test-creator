@@ -342,51 +342,11 @@ Delete the existing review file to force a clean re-assessment:
 rm <feature_dir>/TestPlanReview.md
 ```
 
-Recompute results against revised `TestPlan.md`; the revise agent may change Sections 4, 6.2, 9.2,
-or citations, so refresh all four before re-scoring:
-
-```bash
-repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)
-gate_result=$(cd "$repo_root" && uv run python scripts/build_citation_inputs.py <feature_dir> --strategy-file "$strategy_file_path") || {
-    echo "ERROR: scripts/build_citation_inputs.py failed — stopping review." >&2
-    echo "$gate_result" >&2
-    exit 1
-}
-
-interface_coverage_result=$(printf '%s\n' "$gate_result" | jq -c '.interface_coverage_result')
-ac_citations_result=$(printf '%s\n' "$gate_result" | jq -c '.ac_citations_result')
-ac_coverage_result=$(printf '%s\n' "$gate_result" | jq -c '.ac_coverage_result')
-scope_coverage_result=$(printf '%s\n' "$gate_result" | jq -c '.scope_coverage_result')
-actionability_result=$(printf '%s\n' "$gate_result" | jq -c '.actionability_result')
-
-additional_docs_raw=$(cd "$repo_root" && uv run python scripts/resolve_additional_docs.py <feature_dir>) || {
-    echo "ERROR: scripts/resolve_additional_docs.py failed — stopping review." >&2
-    echo "$additional_docs_raw" >&2
-    exit 1
-}
-
-additional_docs_result=$(printf '%s\n' "$additional_docs_raw" | jq -c '.docs')
-
-team_list=$(cd "$repo_root" && uv run python scripts/get_component_test_dir.py --teams-only <feature_dir>) || {
-    echo "ERROR: scripts/get_component_test_dir.py --teams-only failed — stopping review." >&2
-    echo "$team_list" >&2
-    exit 1
-}
-
-scope_check_result=$(cd "$repo_root" && uv run python scripts/validate_test_scope.py <feature_dir>/TestPlan.md \
-    --include-teams="$team_list" --checks-dir=scripts/checks) || {
-    echo "ERROR: scripts/validate_test_scope.py failed — stopping review." >&2
-    echo "$scope_check_result" >&2
-    exit 1
-}
-
-boilerplate_result=$(cd "$repo_root" && uv run python scripts/detect_boilerplate.py <feature_dir>/TestPlan.md \
-    --include-teams="$team_list" --checks-dir=scripts/checks) || {
-    echo "ERROR: scripts/detect_boilerplate.py failed — stopping review." >&2
-    echo "$boilerplate_result" >&2
-    exit 1
-}
-```
+Refresh Step 1 items 4–6 against the revised `TestPlan.md`; the revise agent may change Sections 4,
+6.2, 9.2, or citations. Reuse the persistent `strategy_file_path` and `repo_root` unchanged, and
+rerun the same commands (including their stop-on-failure handling) to recompute `gate_result`, its
+five derived results, `additional_docs_result`, `team_list`, `scope_check_result`, and
+`boilerplate_result`.
 
 Repeat Step 2 with revised TestPlan.md and recomputed results; omit Agent `model` as above.
 
