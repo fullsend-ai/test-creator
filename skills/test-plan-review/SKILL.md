@@ -19,7 +19,7 @@ Internal orchestrator: scores five criteria (0–2 each), then auto-revises and 
 
 This skill is not user-invocable. It is called by:
 - `test-plan.create` (Step 4)
-- automation/orchestrator flows that need score + auto-revision behavior
+- orchestrator flows that need score + auto-revision
 
 ## Inputs
 
@@ -28,7 +28,7 @@ Parse `$ARGUMENTS` to extract:
 1. **Feature directory** (required): path to directory containing `TestPlan.md`
 
 ### Auto-detection
-If `test-plan.create` just generated a plan in this session and no arguments were provided, use its feature directory.
+If `test-plan.create` just generated a plan this session and no arguments were given, use its feature directory.
 
 ## Process
 
@@ -74,8 +74,7 @@ If installation fails, inform the user and do NOT proceed.
    strategy_file_path=$(printf '%s\n' "$resolve_result" | jq -r '.strategy_file')
    ```
 
-   Jira access is read-only. The resolver preserves typed request failures and returns stable
-   `jira_fetch_failed` without exposing request URLs/server details or accepting partial strategies.
+   Jira access is read-only; the resolver returns stable `jira_fetch_failed` and never accepts partial strategies.
 
    Keep `strategy_file_path` as a persistent local snapshot: never remove it, including at Step 5 or
    between cycles; reuse it unchanged for every Step 4e re-score.
@@ -99,8 +98,7 @@ If installation fails, inform the user and do NOT proceed.
    ```
 
    On nonzero exit, stop: gate-input construction failed (for example, unreadable strategy or parser
-   bug), which is an execution failure, not plan data. Never fall back to degraded mode. Before
-   create-cases, `valid: true` is expected: blank Section 9.2 Test Cases and unpopulated Section 6.2
+   bug), an execution failure, not plan data; never fall back to degraded mode. Before create-cases, `valid: true` is expected: blank Section 9.2 Test Cases and unpopulated Section 6.2
    are skipped. Once Section 6.2 is populated, each populated row needs a `TC-E2E-*` or `TC-UI-*`
    reference. `missing_e2e_or_ui_in_6_2` identifies declared non-pending interfaces with populated
    rows lacking either reference;
@@ -159,7 +157,9 @@ If installation fails, inform the user and do NOT proceed.
 
 ### Step 2: Score (fork)
 
-Load calibration examples and stop on nonzero exit. Add pairs under `calibration/core/`, optional
+Load calibration examples and stop on nonzero exit. On a Step 4e re-score, use the 4e JSON's
+`team_list` for `--include-teams` and its results for every substitution below, never earlier-cycle
+or shell-carried values. Add pairs under `calibration/core/`, optional
 `calibration/ui/`, or `calibration/<team>/`; do not edit this skill for examples.
 
 ```bash
@@ -176,9 +176,7 @@ printf '%s\n' "$calibration_raw" | jq -r '.warnings[]?' >&2
 
 Read the score agent prompt from `${CLAUDE_SKILL_DIR}/prompts/score-agent.md`.
 
-Launch a **forked** score agent with these substitutions and omit the Agent
-`model` parameter so normal runtime resolution uses this review skill's active
-model:
+Launch a **forked** score agent (omit Agent `model`, per Model selection above) with these substitutions:
 - `{FEATURE_DIR}` = feature directory path
 - `{TEST_PLAN_PATH}` = `<feature_dir>/TestPlan.md`
 - `{STRATEGY_FILE_PATH}` = `strategy_file_path` from Step 1
@@ -206,8 +204,8 @@ The score agent returns rubric scores and a grounding cross-reference table.
 | 3.1 Cluster Config | Is substantive environment/configuration evidence present, with versions/dependencies specified or unknowns recorded with an explicit resolution path? Vague/unavailable-only content and bare/unresolved TBDs are blocking; missing/vague versions remain advisory when the section is otherwise substantive. |
 | 3.2 Test Data | Are test-data requirements concrete enough to act on, with incomplete format/examples retained as advisory gaps? |
 | 4 Interfaces Under Test | Are entries grounded in source documents, not fabricated? |
-| 6.1 E2E Scenarios | Is the E2E Scenario Summary populated with TC-E2E-* entries? (Note: expected to be empty until create-cases runs) |
-| 6.2 E2E Coverage | Does each non-pending interface from Section 4 have at least one `TC-E2E-*` or `TC-UI-*` reference in each populated Section 6.2 row? Checked deterministically via `interface-coverage` (Step 1), not LLM table-reading. (Note: expected to be empty until create-cases runs) |
+| 6.1 E2E Scenarios | Is the E2E Scenario Summary populated with TC-E2E-* entries? (empty until create-cases runs) |
+| 6.2 E2E Coverage | Does each non-pending interface from Section 4 have at least one `TC-E2E-*` or `TC-UI-*` reference in each populated Section 6.2 row? Checked deterministically via `interface-coverage` (Step 1). (Empty until create-cases runs) |
 | 7.1 Disconnected | Addressed with testing considerations or explicitly marked Not Applicable with justification? |
 | 7.2 Upgrade | Addressed with testing considerations or explicitly marked Not Applicable with justification? |
 | 7.3 Performance | Addressed with testing considerations or explicitly marked Not Applicable with justification? |
@@ -220,9 +218,7 @@ The score agent returns rubric scores and a grounding cross-reference table.
 
 Read the review agent prompt from `${CLAUDE_SKILL_DIR}/prompts/review-agent.md`.
 
-Launch a **forked** review agent with these substitutions and omit the Agent
-`model` parameter so normal runtime resolution uses this review skill's active
-model:
+Launch a **forked** review agent (omit Agent `model`, per Model selection above) with these substitutions:
 - `{CLAUDE_SKILL_DIR}` = `${CLAUDE_SKILL_DIR}` (the selected review skill directory)
 - `{FEATURE_DIR}` = feature directory path
 - `{ASSESSMENT_TEXT}` = full output from the score agent (Step 2)
@@ -236,9 +232,9 @@ The review agent writes rubric scores, feedback, and validated frontmatter to
 - Do the interfaces in Section 4 align with the scope in Section 1.2?
 - Do the test levels in Section 2.1 match the interface types in Section 4?
 - Are priority assignments in Section 6.1 consistent with the definitions in Section 2.3?
-- Does Section 9.2 list all interfaces from Section 4? (deterministic — from the `interface-coverage` result computed in Step 1, not re-derived)
+- Does Section 9.2 list all interfaces from Section 4? (deterministic, from Step 1 `interface-coverage`)
 - Are NFR categories in Section 7 consistent with the feature scope? (e.g., a feature that pulls images should not mark Disconnected as N/A)
-- Does Section 6.2 E2E Coverage Matrix include all non-pending interfaces from Section 4 and at least one `TC-E2E-*` or `TC-UI-*` reference per populated interface row? (deterministic — from `missing_in_6_2` and `missing_e2e_or_ui_in_6_2` in the `interface-coverage` result; expected unpopulated until create-cases runs)
+- Does Section 6.2 E2E Coverage Matrix include all non-pending interfaces from Section 4 and at least one `TC-E2E-*` or `TC-UI-*` reference per populated interface row? (deterministic, from `missing_in_6_2`/`missing_e2e_or_ui_in_6_2`; unpopulated until create-cases runs)
 
 ### Step 3.5: Enforce Citation Gate
 
@@ -266,9 +262,9 @@ esac
 gate_next=$(printf '%s\n' "$gate_result" | jq -r '.next')
 ```
 
-If `overridden`, Step 4 uses corrected scores/feedback, not the agent's numbers. Any status besides
-`overridden`/`ok`/`skip` means gate failure; stop. Every non-error result carries `next`
-(`revise`/`proceed`): the `filter_for_revision.py` decision on the corrected scores.
+If `overridden`, Step 4 uses the corrected scores/feedback. Any other status is a gate failure; stop.
+Every non-error result carries `next` (`revise`/`proceed`): the `filter_for_revision.py` decision on
+the corrected scores.
 
 ### Step 4: Check Criteria and Revise (max 2 cycles)
 
@@ -276,7 +272,7 @@ Branch **only** on `gate_next` from Step 3.5. Do not decide from the verdict, to
 reading of the scores — a Ready verdict with any `scores.*` below 2 still requires revision.
 
 - `proceed` → go to Step 5. The result can be Ready with non-empty
-  `actionability_result.advisory_gaps`; these are visible follow-ups, not revision failures.
+  `actionability_result.advisory_gaps`; these are follow-ups, not revision failures.
 - `revise` → enter the Revision Loop. Missing/vague OpenShift/RHOAI versions or incomplete
   test-data format/examples in `advisory_gaps` alone do not trigger revision.
 
@@ -302,8 +298,7 @@ if plan_sum_before=$(cksum < <feature_dir>/TestPlan.md); then echo "plan_sum_bef
 
 Read the revise agent prompt from `${CLAUDE_SKILL_DIR}/prompts/revise-agent.md`.
 
-Launch with substitutions and omit the Agent `model` parameter so normal
-runtime resolution uses this review skill's active model:
+Launch (omit Agent `model`, per Model selection above) with substitutions:
 - `{CLAUDE_SKILL_DIR}` = `${CLAUDE_SKILL_DIR}` (the selected review skill directory)
 - `{FEATURE_DIR}` = feature directory path
 - `{STRATEGY_FILE_PATH}` = `strategy_file_path` from Step 1
@@ -322,7 +317,7 @@ if plan_sum_after=$(cksum < <feature_dir>/TestPlan.md); then echo "plan_sum_afte
 Compare the two printed values yourself. If both reads succeeded and `plan_sum_after` equals
 `plan_sum_before`, stop and proceed to Step 5 (the latest review still describes the plan). If
 either read printed `READ_FAILED`, treat the cycle as changed: re-score if `TestPlan.md` is
-readable. If it is missing or unreadable, stop and report that the final plan was not re-scored.
+readable. If it is missing or unreadable, stop with `not_rescored` (see **Not re-scored** after 4h).
 Otherwise mark the review revised and continue to 4d — on every cycle, including the last:
 
 ```bash
@@ -343,19 +338,38 @@ rm <feature_dir>/TestPlanReview.md
 ```
 
 Refresh Step 1 items 4–6 against the revised `TestPlan.md`; the revise agent may change Sections 4,
-6.2, 9.2, or citations. Shell variables do not survive between Bash calls, so in each fresh Bash
-shell that uses `repo_root`, first initialize it with
-`repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P) || exit 1`. Pass the saved
-`strategy_file_path` snapshot from Step 1 explicitly as `--strategy-file` to
-`build_citation_inputs.py`. Rerun the same commands (including their stop-on-failure handling) to
-recompute `gate_result`, its five derived results, `additional_docs_result`, `team_list`,
-`scope_check_result`, and `boilerplate_result`.
+6.2, 9.2, or citations. Pass the saved `strategy_file_path` snapshot from Step 1 explicitly as
+`--strategy-file` to `build_citation_inputs.py`. Shell variables do not survive between Bash calls, so
+run the same Step 1 item 4–6 commands, with their stop-on-failure handling unchanged, in one Bash call.
+Start it with `repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P) || exit 1`, and end it by
+emitting the refreshed evidence as one JSON object:
 
-Repeat Step 2 with revised TestPlan.md and recomputed results; omit Agent `model` as above.
+```bash
+jq -cn --arg team_list "$team_list" --argjson interface_coverage_result "$interface_coverage_result" \
+  --argjson ac_citations_result "$ac_citations_result" --argjson ac_coverage_result "$ac_coverage_result" \
+  --argjson scope_coverage_result "$scope_coverage_result" --argjson actionability_result "$actionability_result" \
+  --argjson additional_docs_result "$additional_docs_result" --argjson scope_check_result "$scope_check_result" \
+  --argjson boilerplate_result "$boilerplate_result" '$ARGS.named'
+```
 
-**4f. Re-review:** Omit the Agent `model` parameter as specified above.
+Keep this 4e JSON in context: it supplies this cycle's values to Step 2, the Step 3.5 gate, and the
+next revise agent's `{ADDITIONAL_DOCS_CONTENT}`.
 
-Repeat Step 3 with `{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`, then Step 3.5 against the recomputed Step 4e results.
+Repeat Step 2 with the revised `TestPlan.md` and the 4e JSON; omit Agent `model`.
+
+**4f. Re-review:** Omit Agent `model`.
+
+Repeat Step 3 with `{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`, then Step 3.5 with the flags
+filled from the 4e JSON (`team_list` and the five validator results), not earlier-cycle values.
+
+Then validate the replacement review:
+
+```bash
+(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py validate <feature_dir>/TestPlanReview.md) || echo "REPLACEMENT_REVIEW_INVALID"
+```
+
+If the file is missing or this prints `REPLACEMENT_REVIEW_INVALID`, stop with `not_rescored`; skip 4g–4h
+(a missing review would read as a normal `SKIP`).
 
 **4g. Restore before_scores and revision history:**
 
@@ -374,6 +388,10 @@ it, so ignore its `gate_next`):
 
 Branch only on this output: return to 4a on `REVISE` (4a enforces the cycle cap); otherwise
 (`SKIP`) proceed to Step 5.
+
+**Not re-scored.** When 4c or 4f stops with `not_rescored`, return `review_outcome: not_rescored` plus a
+one-line reason, skipping Step 5. Never treat it as `SKIP` or present a verdict; an earlier review
+(leftover `TestPlanReview.md` or `.review-state.json`) is diagnostic evidence only.
 
 ### Step 5: Present Results
 
@@ -398,15 +416,14 @@ Read the final review file and present a summary to the user:
 **Delta: {before_score} → {score} ({+/-difference})**
 
 {If verdict = Ready:}
-The test plan is ready for test case generation. Any `actionability_result.advisory_gaps` remain
-visible follow-up items in `TestPlanGaps.md` and do not block this step. Run
-`/test-plan-create-cases <feature_dir>` to proceed.
+The test plan is ready for test case generation; any `actionability_result.advisory_gaps` stay visible
+in `TestPlanGaps.md` and do not block. Run `/test-plan-create-cases <feature_dir>`.
 
 {If verdict = Revise (after max cycles):}
-The test plan improved but still has issues. Review `<feature_dir>/TestPlanReview.md` for remaining feedback. Consider providing additional source documents (ADR, API spec) to resolve blocking grounding or operational gaps; advisory actionability gaps alone do not require them.
+The test plan improved but still has issues; see `<feature_dir>/TestPlanReview.md`. Provide source documents (ADR, API spec) for blocking grounding or operational gaps; advisory actionability gaps alone do not require them.
 
 {If verdict = Rework:}
-The test plan needs significant rework. This may indicate the source strategy lacks sufficient detail. Review `<feature_dir>/TestPlanReview.md` for specific issues and provide source documents for blocking grounding or operational gaps; advisory actionability gaps alone do not require them.
+The test plan needs significant rework; the source strategy may lack detail. See `<feature_dir>/TestPlanReview.md` and provide source documents for blocking grounding or operational gaps; advisory actionability gaps alone do not require them.
 
 {If this plan is already in an open PR and reviewer comments exist:}
 Use `/test-plan-resolve-feedback <PR_URL>` to triage and apply PR feedback items.
@@ -420,25 +437,16 @@ The score agent MUST follow these constraints when reviewing and suggesting impr
 - Invent resolution paths for TBDs (e.g., "check version in ADR section 3" when no ADR exists or that section doesn't specify versions)
 - Add specific requirements, API endpoints, or version constraints not present in source documents
 - Fabricate documentation references ("see design doc for details" when no design doc exists)
-- Assume information exists in documents without verifying
-- Create specificity improvements by inventing details
+- Assume information exists in documents without verifying, or invent details for specificity
 
 **ALWAYS**:
 - For `actionability == 2`, retain a genuinely unknown required value only as `TBD — Resolution: {concrete action} from/with/by/before/after/using {named source or timing}`. The resolution path must be grounded in an actual source or a known owner/timing; `derive` is valid when the named source grounds the derivation. Apply this rule independently to each TBD in Sections 3.1, 3.2, and 3.3. Missing or vague OpenShift/RHOAI versions and incomplete test-data format/examples may remain as advisory gaps and do not by themselves prevent Actionability 2/2.
-- Ground all improvements in actual source document content (strategy, ADR, additional_docs)
 - Keep bare/unresolved TBDs, missing or non-substantive Section 3.1 environment/configuration, and unusable or broad-collection RBAC evidence as blocking actionability gaps; they must not support an Actionability score of 2/2. Keep advisory gaps visible in TestPlanGaps.md without requesting source documents solely for those advisories.
-- Defer to TestPlanGaps.md for unresolved items
-- Only suggest changes that are directly traceable to source material
-
-These rules keep the review grounded in source documents: assess completeness and consistency, and
-acknowledge gaps instead of inventing resolution paths or details.
+- Defer unresolved items to TestPlanGaps.md; only suggest changes directly traceable to source material
 
 ## What This Skill Does NOT Do
 
-- Does NOT generate test plans (use `/test-plan-create`)
-- Does NOT generate test cases (use `/test-plan-create-cases`)
-- Does NOT modify the source strategy
-- Does NOT submit anything to Jira
-- Does NOT resolve GitHub PR comments (use `/test-plan-resolve-feedback <PR_URL>`)
+Does NOT generate plans (`/test-plan-create`) or test cases (`/test-plan-create-cases`), modify the
+source strategy, submit anything to Jira, or resolve PR comments (`/test-plan-resolve-feedback <PR_URL>`).
 
 $ARGUMENTS

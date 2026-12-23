@@ -342,9 +342,49 @@ class TestReviewRevisionLoopContract:
         assert launch.index("plan_sum_before=$(cksum") < launch.index("revise-agent.md")
         assert "If both reads succeeded and `plan_sum_after` equals `plan_sum_before`, stop" in plan_check
         assert "re-score if `TestPlan.md` is readable" in plan_check
-        assert "report that the final plan was not re-scored" in plan_check
+        assert "stop with `not_rescored`" in plan_check
         assert "frontmatter.py set <feature_dir>/TestPlanReview.md auto_revised=true" in plan_check
         assert "If `auto_revised` is `false`, stop" not in plan_check
+
+    def test_rescore_evidence_is_emitted_as_json_and_passed_explicitly(self):
+        rescore = self._loop_step("**4e.", "**4f.")
+        rerun = self._loop_step("**4f.", "**4g.")
+        review = REVIEW_SKILL_PATH.read_text()
+
+        assert "with their stop-on-failure handling unchanged" in rescore
+        assert "$ARGS.named" in rescore
+        for name in (
+            "team_list",
+            "interface_coverage_result",
+            "ac_citations_result",
+            "ac_coverage_result",
+            "scope_coverage_result",
+            "actionability_result",
+            "additional_docs_result",
+            "scope_check_result",
+            "boilerplate_result",
+        ):
+            assert f'--{"arg" if name == "team_list" else "argjson"} {name} "${name}"' in rescore
+        assert "On a Step 4e re-score, use the 4e JSON's `team_list` for `--include-teams`" in " ".join(review.split())
+        assert "Step 3.5 with the flags filled from the 4e JSON" in rerun
+
+    def test_unscored_revision_returns_not_rescored_instead_of_skip(self):
+        rerun = self._loop_step("**4f.", "**4g.")
+        outcome = self._loop_step("**Not re-scored.**", "### Step 5:")
+
+        assert "frontmatter.py validate <feature_dir>/TestPlanReview.md" in rerun
+        assert "stop with `not_rescored`; skip 4g–4h" in rerun
+        assert "return `review_outcome: not_rescored`" in outcome
+        assert "Never treat it as `SKIP`" in outcome
+        assert "diagnostic evidence only" in outcome
+
+    def test_create_skips_verdict_handling_and_labels_on_not_rescored(self):
+        create = " ".join(CREATE_SKILL_PATH.read_text().split())
+
+        assert "returns `review_outcome: not_rescored`" in create
+        assert 'Skip "Handle the review output" and Step 4.5' in create
+        assert "no Jira label stamping" in create
+        assert "Skip this step entirely on the `not_rescored` outcome." in create
 
     def test_recheck_returns_to_the_capped_decision(self):
         recheck = self._loop_step("**4h.")

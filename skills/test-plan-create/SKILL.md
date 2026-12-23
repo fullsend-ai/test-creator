@@ -431,6 +431,12 @@ actionability_result=$(printf '%s\n' "$citation_inputs" | jq -c '.actionability_
    --out <feature_dir>/TestPlanGaps.md)
 ```
 
+**`not_rescored` outcome:** If the review returns `review_outcome: not_rescored`, the final plan has no
+valid review. Skip "Handle the review output" and Step 4.5 (no verdict handling, no Jira label
+stamping), warn the user with the reported reason, and continue to Step 5. Any earlier
+`TestPlanReview.md` is diagnostic evidence only; never read its verdict, and never treat the outcome
+as a normal `SKIP`.
+
 **Handle the review output:**
 
 1. Read the verdict from `<feature_name>/TestPlanReview.md` frontmatter.
@@ -451,6 +457,8 @@ actionability_result=$(printf '%s\n' "$citation_inputs" | jq -c '.actionability_
    blocking grounding or operational gap; advisory actionability gaps alone do not require them.
 
 ### Step 4.5: Stamp rubric verdict label
+
+Skip this step entirely on the `not_rescored` outcome.
 
 From the test-plan repo, use `frontmatter.py read` with absolute paths for `verdict` and
 `auto_revised` from `TestPlanReview.md` and `source_key` from `TestPlan.md`; do not parse YAML by
