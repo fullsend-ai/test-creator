@@ -293,10 +293,11 @@ afterwards. Otherwise stop the loop and proceed to Step 5.
 
 **4b. Launch revise agent (fork):**
 
-Increment `reassess_cycle`, then record the plan checksum:
+Increment `reassess_cycle`, then record the plan checksum. Shell variables do not survive between
+Bash calls, so the command prints the value; note it as `plan_sum_before` for 4c:
 
 ```bash
-plan_sum_before=$(cksum < <feature_dir>/TestPlan.md)
+if plan_sum_before=$(cksum < <feature_dir>/TestPlan.md); then echo "plan_sum_before=${plan_sum_before}"; else echo "plan_sum_before=READ_FAILED"; fi
 ```
 
 Read the revise agent prompt from `${CLAUDE_SKILL_DIR}/prompts/revise-agent.md`.
@@ -315,11 +316,14 @@ cumulative: never reset to `false`.
 **4c. Check whether the plan changed:**
 
 ```bash
-plan_sum_after=$(cksum < <feature_dir>/TestPlan.md)
+if plan_sum_after=$(cksum < <feature_dir>/TestPlan.md); then echo "plan_sum_after=${plan_sum_after}"; else echo "plan_sum_after=READ_FAILED"; fi
 ```
 
-If `plan_sum_after` equals `plan_sum_before`, stop and proceed to Step 5 (the latest review still
-describes the plan). Otherwise mark the review revised and continue to 4d — on every cycle, including the last:
+Compare the two printed values yourself. If both reads succeeded and `plan_sum_after` equals
+`plan_sum_before`, stop and proceed to Step 5 (the latest review still describes the plan). If
+either read printed `READ_FAILED`, treat the cycle as changed: re-score if `TestPlan.md` is
+readable. If it is missing or unreadable, stop and report that the final plan was not re-scored.
+Otherwise mark the review revised and continue to 4d — on every cycle, including the last:
 
 ```bash
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py set <feature_dir>/TestPlanReview.md auto_revised=true)

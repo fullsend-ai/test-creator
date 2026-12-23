@@ -291,8 +291,14 @@ class TestReviewRevisionLoopContract:
 
         assert "Increment `reassess_cycle`" in launch
         assert launch.index("plan_sum_before=$(cksum < <feature_dir>/TestPlan.md)") < launch.index("revise-agent.md")
+        assert 'echo "plan_sum_before=${plan_sum_before}"' in launch
+        assert "plan_sum_before=READ_FAILED" in launch
         assert "plan_sum_after=$(cksum < <feature_dir>/TestPlan.md)" in plan_check
-        assert "If `plan_sum_after` equals `plan_sum_before`, stop" in plan_check
+        assert 'echo "plan_sum_after=${plan_sum_after}"' in plan_check
+        assert "plan_sum_after=READ_FAILED" in plan_check
+        assert "If both reads succeeded and `plan_sum_after` equals `plan_sum_before`, stop" in plan_check
+        assert "re-score if `TestPlan.md` is readable" in plan_check
+        assert "report that the final plan was not re-scored" in plan_check
         assert "frontmatter.py set <feature_dir>/TestPlanReview.md auto_revised=true" in plan_check
         assert "If `auto_revised` is `false`, stop" not in plan_check
 
