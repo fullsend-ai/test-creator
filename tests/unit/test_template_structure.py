@@ -366,17 +366,30 @@ class TestReviewRevisionLoopContract:
         ):
             assert f'--{"arg" if name == "team_list" else "argjson"} {name} "${name}"' in rescore
         assert "On a Step 4e re-score, use the 4e JSON's `team_list` for `--include-teams`" in " ".join(review.split())
-        assert "Step 3.5 with the flags filled from the 4e JSON" in rerun
+        assert "run Step 3.5 with the flags filled from the 4e JSON" in " ".join(rerun.split())
 
     def test_unscored_revision_returns_not_rescored_instead_of_skip(self):
         rerun = self._loop_step("**4f.", "**4g.")
         outcome = self._loop_step("**Not re-scored.**", "### Step 5:")
 
         assert "frontmatter.py validate <feature_dir>/TestPlanReview.md" in rerun
-        assert "stop with `not_rescored`; skip 4g–4h" in rerun
+        assert "stop with `not_rescored`; skip Step 3.5 and 4g–4h" in " ".join(rerun.split())
         assert "return `review_outcome: not_rescored`" in outcome
         assert "Never treat it as `SKIP`" in outcome
         assert "diagnostic evidence only" in outcome
+
+    def test_replacement_review_is_validated_before_the_citation_gate(self):
+        rerun = self._loop_step("**4f.", "**4g.")
+
+        assert rerun.index("Repeat Step 3 with") < rerun.index("frontmatter.py validate")
+        assert rerun.index("frontmatter.py validate") < rerun.index("run Step 3.5")
+
+    def test_gate_prose_lists_every_accepted_status(self):
+        review = REVIEW_SKILL_PATH.read_text()
+
+        assert "overridden|ok|skip) ;;" in review
+        assert "Any status besides `overridden`/`ok`/`skip` is a gate failure; stop." in review
+        assert "Any other status is a gate failure" not in review
 
     def test_create_skips_verdict_handling_and_labels_on_not_rescored(self):
         create = " ".join(CREATE_SKILL_PATH.read_text().split())

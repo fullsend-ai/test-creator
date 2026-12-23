@@ -262,7 +262,7 @@ esac
 gate_next=$(printf '%s\n' "$gate_result" | jq -r '.next')
 ```
 
-If `overridden`, Step 4 uses the corrected scores/feedback. Any other status is a gate failure; stop.
+If `overridden`, Step 4 uses the corrected scores/feedback. Any status besides `overridden`/`ok`/`skip` is a gate failure; stop.
 Every non-error result carries `next` (`revise`/`proceed`): the `filter_for_revision.py` decision on
 the corrected scores.
 
@@ -359,17 +359,16 @@ Repeat Step 2 with the revised `TestPlan.md` and the 4e JSON; omit Agent `model`
 
 **4f. Re-review:** Omit Agent `model`.
 
-Repeat Step 3 with `{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`, then Step 3.5 with the flags
-filled from the 4e JSON (`team_list` and the five validator results), not earlier-cycle values.
-
-Then validate the replacement review:
+Repeat Step 3 with `{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`. Then, before Step 3.5, validate
+the replacement review (the gate would otherwise exit on invalid frontmatter first):
 
 ```bash
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py validate <feature_dir>/TestPlanReview.md) || echo "REPLACEMENT_REVIEW_INVALID"
 ```
 
-If the file is missing or this prints `REPLACEMENT_REVIEW_INVALID`, stop with `not_rescored`; skip 4g–4h
-(a missing review would read as a normal `SKIP`).
+If the file is missing or this prints `REPLACEMENT_REVIEW_INVALID`, stop with `not_rescored`; skip
+Step 3.5 and 4g–4h (a missing review would read as a normal `SKIP`). Otherwise run Step 3.5 with the
+flags filled from the 4e JSON (`team_list` and the five validator results), not earlier-cycle values.
 
 **4g. Restore before_scores and revision history:**
 
