@@ -343,10 +343,13 @@ rm <feature_dir>/TestPlanReview.md
 ```
 
 Refresh Step 1 items 4–6 against the revised `TestPlan.md`; the revise agent may change Sections 4,
-6.2, 9.2, or citations. Reuse the persistent `strategy_file_path` and `repo_root` unchanged, and
-rerun the same commands (including their stop-on-failure handling) to recompute `gate_result`, its
-five derived results, `additional_docs_result`, `team_list`, `scope_check_result`, and
-`boilerplate_result`.
+6.2, 9.2, or citations. Shell variables do not survive between Bash calls, so in each fresh Bash
+shell that uses `repo_root`, first initialize it with
+`repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P) || exit 1`. Pass the saved
+`strategy_file_path` snapshot from Step 1 explicitly as `--strategy-file` to
+`build_citation_inputs.py`. Rerun the same commands (including their stop-on-failure handling) to
+recompute `gate_result`, its five derived results, `additional_docs_result`, `team_list`,
+`scope_check_result`, and `boilerplate_result`.
 
 Repeat Step 2 with revised TestPlan.md and recomputed results; omit Agent `model` as above.
 
