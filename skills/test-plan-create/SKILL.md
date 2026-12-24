@@ -37,30 +37,30 @@ Parse `$ARGUMENTS` as:
    `uv run --project "$repo_root" python "$repo_root/scripts/resolve_design_spec.py" --classify "$path"`
    → `kind` is `design_spec` (set `LOCAL_DESIGN_SPEC_PATH`), `adr`, or `other`.
 
-With no arguments, use this session's `/strat.create` or `/strat.refine` strategy at Step 1. If none
-exists, ask for a Jira key, companion paths, optional ADR/design-spec URL (metadata only; never
-fetch), and optional snake_case feature-directory name.
+With no arguments, use this session's `/strat.create` or `/strat.refine` strategy at Step 1; if none,
+ask for a Jira key, companion paths, optional ADR/design-spec URL (metadata only; never fetch), and
+optional snake_case feature-directory name.
 
 **Design spec (UI):** Prefer available `SCR-*` HTML, `J-*` journeys, and optional `TU-*`/`DATA-*`.
-Local `design_spec` wins; otherwise Step 1.5 finds `{KEY}-design-spec.md` or the newest matching
-Jira attachment. Do not invent UI absent from STRAT/spec.
+Local `design_spec` wins; otherwise Step 1.5 finds `{KEY}-design-spec.md` or the newest matching Jira
+attachment. Do not invent UI absent from STRAT/spec.
 
 ## Process
 
-Use stdout for substitutions and stderr for diagnostics. Stop on nonzero exit.
+Use stdout for substitutions, stderr for diagnostics. Stop on nonzero exit.
 
 ### Step 0: Pre-flight Checks
 
 #### 0.1 Python dependencies
 
-Install the package so scripts are importable from any directory:
+Install the package so scripts import from any directory:
 ```bash
 bash "${CLAUDE_SKILL_DIR}/../../scripts/bootstrap.sh" --layout "${CLAUDE_SKILL_DIR}" || exit 1
 repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)
 (cd "$repo_root" && uv sync --extra dev)
 ```
 
-If installation fails, inform the user and **STOP**; do not proceed.
+If installation fails, tell the user and **STOP**.
 
 #### 0.2 Jira Environment Variables
 
@@ -70,17 +70,17 @@ Verify that `JIRA_URL`, `JIRA_USER`, and `JIRA_TOKEN` are configured:
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python -c "from scripts.jira_utils import require_env; [require_env(v) for v in ('JIRA_URL','JIRA_USER','JIRA_TOKEN')]")
 ```
 
-If it exits non-zero, **STOP immediately**. Do not continue or use alternative sources (MCP, cache,
-web, or any workaround). Report the error and tell the user to set the missing variables: `JIRA_URL`
-(base URL), `JIRA_USER` (username/email), and `JIRA_TOKEN` (API token). Otherwise proceed to Step 0.3.
+If it exits non-zero, **STOP immediately**; use no alternative sources (MCP, cache, web, or any
+workaround). Report the error and tell the user to set the missing variables: `JIRA_URL` (base URL),
+`JIRA_USER` (username/email), and `JIRA_TOKEN` (API token). Otherwise proceed to Step 0.3.
 
 #### 0.3 Determine Output Directory
 
 Keep artifacts outside the skill repository. `--output-dir` sets the contributor override and
-`FORCE_OUTPUT_DIR=true`; otherwise read `.claude/settings.json` and ask via AskUserQuestion (empty uses its
-saved value or `~/Code/opendatahub-test-plans/plans/`). Expand `~`.
+`FORCE_OUTPUT_DIR=true`; otherwise read `.claude/settings.json` and ask via AskUserQuestion (empty uses
+the saved value or `~/Code/opendatahub-test-plans/plans/`). Expand `~`.
 
-Resolve relative paths against the caller workspace before running a plugin helper:
+Resolve relative paths against the caller workspace first:
 
 ```bash
 target_dir=$(python3 -c 'import os,sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$target_dir")
@@ -105,8 +105,7 @@ mkdir -p "$target_dir"
 echo "✓ Creating test plan artifacts in: $target_dir"
 ```
 
-Step 1.5 `save-snapshot` stores it in `<feature_dir>/.test-plan-output-dir.json` for discovery
-without environment variables.
+Step 1.5 `save-snapshot` stores it in `<feature_dir>/.test-plan-output-dir.json`.
 
 ### Step 1: Gather Information
 
@@ -127,8 +126,7 @@ without environment variables.
    ```
 
    The fetcher is read-only. Only when the description says `exceeds Jira's description size limit`
-   does it resolve the exact `<JIRA_KEY>-strategy.md` attachment; otherwise the description is
-   authoritative and matching attachments are ignored.
+   does it resolve the exact `<JIRA_KEY>-strategy.md` attachment; otherwise ignore attachments.
 
    **Auto-detected from `artifacts/strat-tasks/<JIRA_KEY>.md`** (shared cache and Jira-outage
    fallback for other skills):
@@ -141,7 +139,7 @@ without environment variables.
 2. **ADR** (if companion `kind` is `adr`): Read for API/data/implementation detail.
 3. **Design spec**: Do not resolve yet; snapshot once in Step 1.5 after `feature_dir` exists.
 
-After acquiring the strategy, enter the output directory before creating feature artifacts:
+After acquiring the strategy, enter the output directory:
 
 ```bash
 cd "$target_dir" || exit 1
@@ -208,7 +206,7 @@ If `$gate_status` is `no_acceptance_criteria` (no ACs or count 0), **STOP**:
        auto_revised=false)
    ```
 2. Write review body: `"Strategy has no acceptance criteria. Cannot generate AC-traced test plan."`
-3. Stamp `test-plan-rubric-fail` on the Jira issue (non-blocking). Do NOT proceed to Step 2.
+3. Stamp `test-plan-rubric-fail` on the Jira issue (non-blocking); skip Step 2.
 
 ### Step 2: Analyze (Parallel Native Skill Calls)
 
@@ -218,7 +216,7 @@ needs a grounded AC/NFR citation. In-scope entries in 1.2, 2.3, 7.1–7.5, and 8
 validates these rules.
 
 The endpoint analyzer reports Section 1.2 items omitted from 1.3 for lack of AC. Preserve its output
-and collect `## Gaps` in `TestPlanGaps.md` at Step 3.5; do not invent objectives.
+and collect `## Gaps` at Step 3.5; do not invent objectives.
 
 Call all three registered analyzer skills in parallel through the native `Skill` tool, one call per
 skill, using the names below and passing inputs in `args`. Supply strategy path, original ADR path
@@ -259,9 +257,9 @@ clauses. Advisories may score `actionability == 2`; only `bare_tbd`/`missing_det
 
 ### Step 3.1: Set Frontmatter
 
-After generating `TestPlan.md`, use Bash and `frontmatter.py` to validate and set metadata. Set
-`SOURCE_TYPE` from the Jira key (`RHAISTRAT-*` → `strat`,
-`RHOAIENG-*` → `issue`):
+After generating `TestPlan.md`, use `frontmatter.py` to validate and set metadata, with
+`SOURCE_TYPE` from the Jira key (`RHAISTRAT-*` → `strat`, `RHOAIENG-*` → `issue`). Run Python from the
+test-plan repo using absolute paths:
 ```bash
 if [[ <JIRA_KEY> == RHAISTRAT-* ]]; then
     SOURCE_TYPE="strat"
@@ -269,8 +267,6 @@ elif [[ <JIRA_KEY> == RHOAIENG-* ]]; then
     SOURCE_TYPE="issue"
 fi
 ```
-
-Run Python from the test-plan repo (with `pyproject.toml`), using absolute paths.
 
 ```bash
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py set <absolute_path_to_output_dir>/<feature_name>/TestPlan.md \
@@ -285,13 +281,13 @@ Run Python from the test-plan repo (with `pyproject.toml`), using absolute paths
 ```
 
 Use Step 1.5 `components` (empty becomes `[]`) and include the ADR, other user links, and snapshotted
-`.source-design-spec.md` in `additional_docs` (or `[]`). Scripts set `last_updated` and default
-`reviewers` to `[]`. Fix errors and retry; never write frontmatter by hand.
+`.source-design-spec.md` in `additional_docs` (or `[]`). Scripts set `last_updated` and `reviewers`.
+Fix errors and retry; never write frontmatter by hand.
 
 ### Step 3.2: Validate Generated Test Plan
 
-Run these deterministic checks after frontmatter; Step 1.5 sets `$ac_count` and
-`$nfr_category_flags`, and Step 3 sets `$strat_url`:
+Run these checks after frontmatter (`$ac_count`, `$nfr_category_flags` from Step 1.5; `$strat_url`
+from Step 3):
 
 ```bash
 testplan="<absolute_path_to_output_dir>/<feature_name>/TestPlan.md"
@@ -338,10 +334,8 @@ fails again, **STOP** and report it.
 
 ### Step 3.5: Collect Gaps and Prompt for Additional Documents
 
-Write each Step 2 sub-agent's full analysis verbatim to the three named `.analysis-*.md` files; the
-script extracts `## Gaps`, so do not hand-slice it.
-
-Then run:
+Write each Step 2 sub-agent's full analysis verbatim to the three `.analysis-*.md` files (the script
+extracts `## Gaps`; do not hand-slice it), then run:
 
 ```bash
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && \
@@ -357,15 +351,15 @@ Then run:
    --out <feature_dir>/TestPlanGaps.md)
 ```
 
-Success writes `TestPlanGaps.md` and prints `{"gap_count": int, "status": str, "next":
+It writes `TestPlanGaps.md` and prints `{"gap_count": int, "status": str, "next":
 "proceed"|"prompt_user"}`. Never hand-count gaps, edit frontmatter, or run `check-interactive`.
-Keep staging files on failure for debugging.
+Keep staging files on failure.
 
-Render payload `advisory_gaps` in an Advisory Actionability Gaps section for visibility; they do not
-change `gap_count`, status, or the document menu. Only consolidated analyzer groups drive the menu;
-blocking actionability fields still reach review. Reclassify only version/build or test-data
-format/example concerns, count unrelated concerns, and keep reclassified findings visible. Never
-request documents solely for advisories.
+Render payload `advisory_gaps` in an Advisory Actionability Gaps section; they do not change
+`gap_count`, status, or the document menu, and never justify requesting documents. Only consolidated
+analyzer groups drive the menu; blocking actionability fields still reach review. Reclassify only
+version/build or test-data format/example concerns, count unrelated ones, and keep reclassified
+findings visible.
 
 If `next` is `proceed`, go to Step 3.6. If `prompt_user`, ask about consolidated analyzer groups;
 show advisories only as informational follow-ups:
@@ -389,14 +383,13 @@ with the feature directory after Step 4.
 
 ### Step 3.6: Stamp Jira label — test plan created
 
-Add `test-plan-auto-created` to the source issue for org-pulse tracking.
-
-Read `source_key` from `<feature_name>/TestPlan.md` frontmatter:
+Add `test-plan-auto-created` to the source issue for org-pulse tracking. Read `source_key` from
+`<feature_name>/TestPlan.md` frontmatter:
 ```bash
 source_key=$(cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && uv run python scripts/frontmatter.py read <absolute_path_to_output_dir>/<feature_name>/TestPlan.md source_key)
 ```
 
-Then add the label with `add_jira_labels.py`:
+Then add the label:
 ```bash
 (cd "$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)" && \
  uv run python scripts/add_jira_labels.py "$source_key" test-plan-auto-created)
@@ -405,12 +398,11 @@ Then add the label with `add_jira_labels.py`:
 ### Step 4: Review, Score, and Improve
 
 After the gaps flow, invoke **`test-plan.review`** for the feature directory. It scores five criteria
-(0–2 each), may auto-revise for up to 2 cycles, and writes feedback to
-`<feature_name>/TestPlanReview.md`.
+(0–2 each), may auto-revise for up to 2 cycles, and writes `<feature_name>/TestPlanReview.md`.
 
-**Refresh TestPlanGaps.md** after review, since revisions may resolve blocking gaps or add advisories.
-Recompute `actionability_result` from the final `TestPlan.md` and rerun
-`consolidate_gaps_and_stamp.py` with Step 3.5's flags:
+**Refresh TestPlanGaps.md** after review, since revisions may resolve or add gaps. Recompute
+`actionability_result` from the final `TestPlan.md` and rerun `consolidate_gaps_and_stamp.py` with
+Step 3.5's flags:
 
 ```bash
 repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)
@@ -431,6 +423,12 @@ actionability_result=$(printf '%s\n' "$citation_inputs" | jq -c '.actionability_
    --out <feature_dir>/TestPlanGaps.md)
 ```
 
+**`not_rescored` outcome:** If the review returns `review_outcome: not_rescored`, the final plan has no
+valid review. Skip "Handle the review output" and Step 4.5 (no verdict handling, no Jira label
+stamping), warn the user with the reported reason, and continue to Step 5. Any earlier
+`TestPlanReview.md` is diagnostic evidence only; never read its verdict, and never treat the outcome
+as a normal `SKIP`.
+
 **Handle the review output:**
 
 1. Read the verdict from `<feature_name>/TestPlanReview.md` frontmatter.
@@ -443,14 +441,14 @@ actionability_result=$(printf '%s\n' "$citation_inputs" | jq -c '.actionability_
      not revise or request documents solely for them. Missing Section 3.1 and unusable RBAC remain
      blocking; Actionability 2/2 requires no blocking gaps.
    - Add content only when directly traceable to strategy, ADR, design spec, API/design docs, or
-   `additional_docs`.
-
-   Use the Edit tool for applied auto-fixes.
+   `additional_docs`. Use the Edit tool for applied auto-fixes.
 3. Show the score/verdict, auto-fixes, and remaining `TestPlanGaps.md` gaps.
-4. For **Rework**, request source documents before test cases when the remaining failure is a
-   blocking grounding or operational gap; advisory actionability gaps alone do not require them.
+4. For **Rework**, request source documents before test cases when a blocking grounding or
+   operational gap remains; advisory actionability gaps alone do not require them.
 
 ### Step 4.5: Stamp rubric verdict label
+
+Skip this step entirely on the `not_rescored` outcome.
 
 From the test-plan repo, use `frontmatter.py read` with absolute paths for `verdict` and
 `auto_revised` from `TestPlanReview.md` and `source_key` from `TestPlan.md`; do not parse YAML by
@@ -462,8 +460,7 @@ hand. Add the matching Jira label:
 | `Revise` | `test-plan-rubric-revise` |
 | `Rework` | `test-plan-rubric-fail` |
 
-For any other verdict, warn and skip. If `auto_revised=true`, also add
-`test-plan-auto-revised`.
+For any other verdict, warn and skip. If `auto_revised=true`, also add `test-plan-auto-revised`.
 
 ```bash
 repo_root=$(cd -P "${CLAUDE_SKILL_DIR}/../.." && pwd -P)
@@ -483,13 +480,12 @@ else
 fi
 ```
 
-Label stamping is **non-blocking**: warn on failure and continue without retrying.
+Label stamping is **non-blocking**: warn on failure and continue.
 
 ### Step 5: Remove the runtime helper link
 
-Always run this last, also when stopping after Step 1.5 created `feature_dir`. It deletes only a
-`.odh-test-gen` symlink to this plugin from the feature and output directories, so publishers never
-see it:
+Always run this last, also when stopping after Step 1.5 created `feature_dir`. It deletes only the
+`.odh-test-gen` plugin symlink from the feature and output directories, so publishers never see it:
 
 ```bash
 feature_dir="<absolute_path_to_output_dir>/<feature_name>"

@@ -6,6 +6,7 @@ the deterministic validators that check LLM-generated output against it.
 """
 
 import re
+import subprocess
 
 import pytest
 
@@ -21,6 +22,7 @@ REVIEW_SKILL_PATH = REPO_ROOT / "skills" / "test-plan-review" / "SKILL.md"
 SCORE_SKILL_PATH = REPO_ROOT / "skills" / "test-plan-score" / "SKILL.md"
 SCORE_PROMPT_PATH = REPO_ROOT / "skills" / "test-plan-review" / "prompts" / "score-agent.md"
 REVISE_PROMPT_PATH = REPO_ROOT / "skills" / "test-plan-review" / "prompts" / "revise-agent.md"
+REVIEW_PROMPT_PATH = REPO_ROOT / "skills" / "test-plan-review" / "prompts" / "review-agent.md"
 HUMAN_REVIEW_GUIDE_PATH = REPO_ROOT / "docs" / "human-review-guide.md"
 CALIBRATION_GUIDANCE_PATH = (
     REPO_ROOT / "skills" / "test-plan-review" / "calibration" / "core" / "03-amd-mi350p-model-serving.md"
@@ -262,6 +264,170 @@ class TestCreateCasesRegenerationConfirmationContract:
 
         assert '**If `mode = "create"`**' in step
         assert "Never prompt. Continue to Step 3 with `REGENERATION_MODE=false`" in step
+
+
+class TestReviewRevisionLoopContract:
+    @staticmethod
+    def _loop_step(start: str, end: str | None = None) -> str:
+        loop = (
+            REVIEW_SKILL_PATH.read_text().split("#### Revision Loop", maxsplit=1)[1].split("### Step 5:", maxsplit=1)[0]
+        )
+        step = loop.split(start, maxsplit=1)[1]
+        if end is not None:
+            step = step.split(end, maxsplit=1)[0]
+        return " ".join(step.split())
+
+    @staticmethod
+    def _bash_snippet(start: str, end: str) -> str:
+        loop = REVIEW_SKILL_PATH.read_text().split("#### Revision Loop", maxsplit=1)[1]
+        step = loop.split(start, maxsplit=1)[1].split(end, maxsplit=1)[0]
+        return step.split("```bash\n", maxsplit=1)[1].split("```", maxsplit=1)[0]
+
+    @staticmethod
+    def _run_checksum_snippet(snippet: str, feature_dir) -> str:
+        result = subprocess.run(
+            ["bash", "-c", snippet.replace("<feature_dir>", str(feature_dir))],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+
+    def test_cycle_cap_limits_revise_launches_not_rescoring(self):
+        decision = self._loop_step("**4a.", "**4b.")
+        plan_check = self._loop_step("**4c.", "**4d.")
+
+        assert "Continue only if `reassess_cycle < 2`" in decision
+        assert "reassess_cycle >= 2" not in plan_check
+        assert "max cycles" not in plan_check
+        assert "continue to 4d — on every cycle, including the last" in plan_check
+
+    @pytest.mark.parametrize(
+        ("plan_before", "plan_after", "expect_before_failed", "expect_after_failed", "expect_equal"),
+        [
+            pytest.param("alpha content\n", "alpha content\n", False, False, True, id="unchanged-content"),
+            pytest.param("alpha content\n", "bravo content\n", False, False, False, id="same-length-edit"),
+            pytest.param(None, "alpha content\n", True, False, None, id="missing-before-revision"),
+            pytest.param("alpha content\n", None, False, True, None, id="missing-after-revision"),
+        ],
+    )
+    def test_revision_checksum_snippets_detect_plan_changes(
+        self, tmp_path, plan_before, plan_after, expect_before_failed, expect_after_failed, expect_equal
+    ):
+        plan = tmp_path / "TestPlan.md"
+        if plan_before is not None:
+            plan.write_text(plan_before)
+        before = self._run_checksum_snippet(self._bash_snippet("**4b.", "**4c."), tmp_path)
+
+        if plan_after is None:
+            plan.unlink()
+        else:
+            plan.write_text(plan_after)
+        after = self._run_checksum_snippet(self._bash_snippet("**4c.", "**4d."), tmp_path)
+
+        assert before.startswith("plan_sum_before=")
+        assert after.startswith("plan_sum_after=")
+        before_value = before.split("=", 1)[1]
+        after_value = after.split("=", 1)[1]
+        assert (before_value == "READ_FAILED") is expect_before_failed
+        assert (after_value == "READ_FAILED") is expect_after_failed
+        if expect_equal is not None:
+            assert (before_value == after_value) is expect_equal
+
+    def test_noop_revision_is_detected_from_the_plan_not_the_flag(self):
+        launch = self._loop_step("**4b.", "**4c.")
+        plan_check = self._loop_step("**4c.", "**4d.")
+
+        assert "Increment `reassess_cycle`" in launch
+        assert launch.index("plan_sum_before=$(cksum") < launch.index("revise-agent.md")
+        assert "If both reads succeeded and `plan_sum_after` equals `plan_sum_before`, stop" in plan_check
+        assert "re-score if `TestPlan.md` is readable" in plan_check
+        assert "stop with `not_rescored`" in plan_check
+        assert "frontmatter.py set <feature_dir>/TestPlanReview.md auto_revised=true" in plan_check
+        assert "If `auto_revised` is `false`, stop" not in plan_check
+
+    def test_rescore_evidence_is_emitted_as_json_and_passed_explicitly(self):
+        rescore = self._loop_step("**4e.", "**4f.")
+        rerun = self._loop_step("**4f.", "**4g.")
+        review = REVIEW_SKILL_PATH.read_text()
+
+        assert "with their stop-on-failure handling unchanged" in rescore
+        assert "$ARGS.named" in rescore
+        for name in (
+            "team_list",
+            "interface_coverage_result",
+            "ac_citations_result",
+            "ac_coverage_result",
+            "scope_coverage_result",
+            "actionability_result",
+            "additional_docs_result",
+            "scope_check_result",
+            "boilerplate_result",
+        ):
+            assert f'--{"arg" if name == "team_list" else "argjson"} {name} "${name}"' in rescore
+        assert "On a Step 4e re-score, use the 4e JSON's `team_list` for `--include-teams`" in " ".join(review.split())
+        assert "run Step 3.5 with the flags filled from the 4e JSON" in " ".join(rerun.split())
+
+    def test_unscored_revision_returns_not_rescored_instead_of_skip(self):
+        rerun = self._loop_step("**4f.", "**4g.")
+        outcome = self._loop_step("**Not re-scored.**", "### Step 5:")
+
+        assert "frontmatter.py validate <feature_dir>/TestPlanReview.md" in rerun
+        assert "stop with `not_rescored`; skip Step 3.5 and 4g–4h" in " ".join(rerun.split())
+        assert "return `review_outcome: not_rescored`" in outcome
+        assert "Never treat it as `SKIP`" in outcome
+        assert "diagnostic evidence only" in outcome
+
+    def test_replacement_review_is_validated_before_the_citation_gate(self):
+        rerun = self._loop_step("**4f.", "**4g.")
+
+        assert rerun.index("Repeat Step 3 with") < rerun.index("frontmatter.py validate")
+        assert rerun.index("frontmatter.py validate") < rerun.index("run Step 3.5")
+
+    def test_gate_prose_lists_every_accepted_status(self):
+        review = REVIEW_SKILL_PATH.read_text()
+
+        assert "overridden|ok|skip) ;;" in review
+        assert "Any status besides `overridden`/`ok`/`skip` is a gate failure; stop." in review
+        assert "Any other status is a gate failure" not in review
+
+    def test_create_skips_verdict_handling_and_labels_on_not_rescored(self):
+        create = " ".join(CREATE_SKILL_PATH.read_text().split())
+
+        assert "returns `review_outcome: not_rescored`" in create
+        assert 'Skip "Handle the review output" and Step 4.5' in create
+        assert "no Jira label stamping" in create
+        assert "Skip this step entirely on the `not_rescored` outcome." in create
+
+    def test_recheck_returns_to_the_capped_decision(self):
+        recheck = self._loop_step("**4h.")
+
+        assert "return to 4a on `REVISE` (4a enforces the cycle cap)" in recheck
+        assert "if cycles remain" not in recheck
+
+    def test_cycle_number_is_passed_to_both_agents(self):
+        instructions = REVIEW_SKILL_PATH.read_text()
+
+        assert "- `{CYCLE}` = `0` on the first pass; `reassess_cycle` on Step 4f re-reviews" in instructions
+        assert "- `{CYCLE}` = `reassess_cycle` (`1` or `2`)" in self._loop_step("**4b.", "**4c.")
+        assert "`{FIRST_PASS}=false` and `{CYCLE}=reassess_cycle`" in self._loop_step("**4f.", "**4g.")
+
+    def test_revise_agent_numbers_its_cycle_and_never_clears_auto_revised(self):
+        revise = REVISE_PROMPT_PATH.read_text()
+
+        assert "Revision cycle: {CYCLE}" in revise
+        assert "### Cycle {CYCLE} Revision" in revise
+        assert "{N}" not in revise
+        assert "auto_revised=false" not in revise
+        assert "auto_revised=true" in revise
+        assert "never set it to `false`" in revise
+
+    def test_reassessment_records_the_cycle_without_restating_revisions(self):
+        review = REVIEW_PROMPT_PATH.read_text()
+
+        assert "Revision cycle: {CYCLE}" in review
+        assert "### Re-assessment after Cycle {CYCLE}" in review
+        assert "do not summarize or repeat any `### Cycle N Revision` section" in " ".join(review.split())
 
 
 class TestGeneratedPlanEvidenceContracts:
